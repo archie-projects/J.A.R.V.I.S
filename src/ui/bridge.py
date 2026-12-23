@@ -18,7 +18,7 @@ from src.desktop.models import ActionCategory, PermissionRequest, PolicyOutcome
 from src.desktop.policy import ApprovalHandler
 from src.memory import MemorySecurityError, MemoryStore
 from src.runtime import JarvisOrchestrator, RuntimeConfig
-from src.voice import VoiceConfig, VoiceSession, VoiceState
+from src.voice import VoiceConfig, VoiceSession, VoiceState, WakeWordListener
 
 from .protocol import MAX_MESSAGE_BYTES, ProtocolError, encode_message, parse_client_message
 
@@ -94,6 +94,7 @@ class HudBridgeService:
         runtime_config: RuntimeConfig | None = None,
         voice_config: VoiceConfig | None = None,
         voice_session: VoiceSession | None = None,
+        wake_listener: WakeWordListener | None = None,
         memory_store: MemoryStore | None = None,
         audit_store: AuditStore | None = None,
         approval_timeout_seconds: float = 120.0,
@@ -103,6 +104,7 @@ class HudBridgeService:
         self.runtime_config = runtime_config or RuntimeConfig()
         self.voice_config = voice_config or VoiceConfig()
         self.voice_session = voice_session
+        self.wake_listener = wake_listener
         self.memory_store = memory_store or orchestrator.memory_store
         self.audit_store = audit_store or orchestrator.dispatcher.audit_store
         self.approval_timeout_seconds = max(1.0, float(approval_timeout_seconds))
@@ -140,10 +142,24 @@ class HudBridgeService:
 
     def on_voice_state(self, state: VoiceState, detail: str = "") -> None:
         """Callback suitable for `VoiceSession(on_state=bridge.on_voice_state)`."""
+        mic_on = self.wake_listener.mic_enabled if self.wake_listener is not None else False
+        wake_on = bool(
+            self.wake_listener is not None
+            and self.wake_listener.mic_enabled
+            and self.voice_config.wake_word_engine == "openwakeword"
+        )
         with self._lock:
             self._voice_state = state.value
             self._voice_detail = detail
-        self._emit("voice_state", {"voice_state": state.value, "detail": detail})
+        self._emit(
+            "voice_state",
+            {
+                "voice_state": state.value,
+                "detail": detail,
+                "mic_enabled": mic_on,
+                "wake_active": wake_on,
+            },
+        )
         mapped = {
             VoiceState.IDLE: "idle",
             VoiceState.LISTENING: "listening",
@@ -155,6 +171,24 @@ class HudBridgeService:
             VoiceState.STOPPED: "idle",
         }.get(state, "idle")
         self._set_assistant_state(mapped, detail)
+
+    def on_amplitude(self, level: float) -> None:
+        """Broadcast throttled microphone/TTS amplitude (0.0..1.0) to the Orb & HUD."""
+        self._emit("amplitude", {"level": round(max(0.0, min(1.0, float(level))), 3)})
+
+    def on_voice_turn(self, transcript: str, reply: str) -> None:
+        """Append completed wake-word/voice turn to HUD conversation."""
+        if transcript:
+            with self._lock:
+                self._last_transcript = transcript
+                self._conversation.append({"role": "user", "text": transcript, "source": "voice"})
+            self._emit("transcript", {"text": transcript})
+            self._emit("chat_append", {"role": "user", "text": transcript, "source": "voice"})
+        if reply:
+            with self._lock:
+                self._conversation.append({"role": "assistant", "text": reply, "source": "voice"})
+            self._emit("chat_append", {"role": "assistant", "text": reply, "source": "voice"})
+        self._emit("audit_updated", {"audit": self._safe_list_audit(limit=25)})
 
     def make_approval_handler(self) -> ApprovalHandler:
         """Build an ApprovalHandler that displays visual cards and waits explicitly."""
@@ -225,11 +259,17 @@ class HudBridgeService:
     def voice_status(self) -> dict[str, Any]:
         missing_notes: list[str] = []
         if self.voice_config.stt_engine == "mock":
-            missing_notes.append("STT is in mock mode (no speech model downloaded yet).")
+            missing_notes.append("STT is in mock mode (set JARVIS_STT_ENGINE=faster_whisper).")
         if self.voice_config.tts_engine == "mock":
-            missing_notes.append("TTS is in mock mode (Piper/Kokoro/ElevenLabs not active).")
+            missing_notes.append("TTS is in mock mode (set JARVIS_TTS_ENGINE=piper or elevenlabs).")
         if self.voice_session is None:
             missing_notes.append("No live audio session attached.")
+        mic_on = self.wake_listener.mic_enabled if self.wake_listener is not None else False
+        wake_on = bool(
+            self.wake_listener is not None
+            and self.wake_listener.mic_enabled
+            and self.voice_config.wake_word_engine == "openwakeword"
+        )
         return {
             "voice_state": self._voice_state,
             "detail": self._voice_detail,
@@ -237,6 +277,8 @@ class HudBridgeService:
             "tts_engine": self.voice_config.tts_engine,
             "wake_word_engine": self.voice_config.wake_word_engine,
             "last_transcript": self._last_transcript,
+            "mic_enabled": mic_on,
+            "wake_active": wake_on,
             "ready": self.voice_session is not None and self.voice_config.stt_engine != "mock",
             "notes": missing_notes,
         }
@@ -348,10 +390,12 @@ class HudBridgeService:
             return self._handle_voice_trigger(mtype)
 
         if mtype == "voice_stop":
+            if self.wake_listener is not None:
+                self.wake_listener.pause()
             if self.voice_session is not None:
                 self.voice_session.interrupt()
-            self.on_voice_state(VoiceState.IDLE, "Microphone stopped")
-            return {"type": "ok", "voice_state": "idle"}
+            self.on_voice_state(VoiceState.IDLE, "Microphone disabled")
+            return {"type": "ok", "voice_state": "idle", "mic_enabled": False}
 
         if mtype == "memory_list":
             return {
@@ -424,11 +468,21 @@ class HudBridgeService:
         if self.voice_session is None:
             note = (
                 "Voice hardware session is not attached yet. "
-                "Install/configure STT & TTS models (Phase E) or run voice_cli."
+                "Install/configure STT & TTS models (Phase F4.1) or run with tools/voice/bin/python."
             )
-            self._emit("voice_state", {"voice_state": "error", "detail": note})
+            self._emit("voice_state", {"voice_state": "error", "detail": note, "mic_enabled": False, "wake_active": False})
             self._add_activity("Voice unavailable (no live session)", "warn")
             return {"type": "error", "error": note}
+
+        if trigger_type == "voice_start" and self.wake_listener is not None:
+            self.wake_listener.resume()
+            self._add_activity("Microphone enabled (wake word listening)", "ok")
+            return {"type": "ok", "voice_triggered": trigger_type, "mic_enabled": True}
+
+        if trigger_type == "voice_ptt" and self.wake_listener is not None:
+            self.wake_listener.trigger_ptt()
+            self._add_activity("Push-to-talk triggered", "info")
+            return {"type": "ok", "voice_triggered": trigger_type}
 
         def _worker() -> None:
             outcome = self.voice_session.run_turn()  # type: ignore[union-attr]

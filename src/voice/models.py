@@ -92,8 +92,12 @@ class VoiceConfig:
 
     # Wake word & trigger
     wake_word_engine: str = "ptt"  # "ptt" | "transcript" | "openwakeword"
-    wake_phrase: str = "jarvis"
+    wake_phrase: str = "hey jarvis"
     wake_model_path: str = ""
+    wake_threshold: float = 0.5
+    wake_cooldown_seconds: float = 2.5
+    wake_melspec_path: str = ""
+    wake_embedding_path: str = ""
 
     # VAD endpointing
     vad_engine: str = "energy"  # "energy" | "silero"
@@ -138,6 +142,12 @@ class VoiceConfig:
             except ValueError:
                 return default
 
+        default_whisper = MODELS_DIR / "whisper" / "base.en"
+        default_piper = MODELS_DIR / "piper" / "en_US-lessac-medium.onnx"
+        default_wake = MODELS_DIR / "openwakeword" / "hey_jarvis_v0.1.onnx"
+        default_melspec = MODELS_DIR / "openwakeword" / "melspectrogram.onnx"
+        default_embed = MODELS_DIR / "openwakeword" / "embedding_model.onnx"
+
         return cls(
             input_device=src.get("JARVIS_AUDIO_INPUT", "").strip(),
             output_device=src.get("JARVIS_AUDIO_OUTPUT", "").strip(),
@@ -145,8 +155,12 @@ class VoiceConfig:
             channels=_int("JARVIS_AUDIO_CHANNELS", 1, minimum=1),
             frame_duration_ms=_int("JARVIS_VAD_FRAME_MS", 30, minimum=10),
             wake_word_engine=(src.get("JARVIS_WAKE_ENGINE") or "ptt").strip().lower(),
-            wake_phrase=(src.get("JARVIS_WAKE_PHRASE") or "jarvis").strip().lower(),
-            wake_model_path=src.get("JARVIS_WAKE_MODEL_PATH", "").strip(),
+            wake_phrase=(src.get("JARVIS_WAKE_PHRASE") or "hey jarvis").strip().lower(),
+            wake_model_path=(src.get("JARVIS_WAKE_MODEL_PATH") or (str(default_wake) if default_wake.is_file() else "")).strip(),
+            wake_threshold=_float("JARVIS_WAKE_THRESHOLD", 0.5, minimum=0.05),
+            wake_cooldown_seconds=_float("JARVIS_WAKE_COOLDOWN_SECONDS", 2.5, minimum=0.0),
+            wake_melspec_path=(src.get("JARVIS_WAKE_MELSPEC_PATH") or (str(default_melspec) if default_melspec.is_file() else "")).strip(),
+            wake_embedding_path=(src.get("JARVIS_WAKE_EMBEDDING_PATH") or (str(default_embed) if default_embed.is_file() else "")).strip(),
             vad_engine=(src.get("JARVIS_VAD_ENGINE") or "energy").strip().lower(),
             vad_threshold=_float("JARVIS_VAD_THRESHOLD", 0.015),
             silence_timeout_ms=_int("JARVIS_VAD_SILENCE_MS", 900, minimum=200),
@@ -156,12 +170,12 @@ class VoiceConfig:
             stt_model_size=(src.get("JARVIS_STT_MODEL_SIZE") or "base.en").strip(),
             stt_device=(src.get("JARVIS_STT_DEVICE") or "cpu").strip().lower(),
             stt_compute_type=(src.get("JARVIS_STT_COMPUTE_TYPE") or "int8").strip(),
-            stt_model_path=src.get("JARVIS_STT_MODEL_PATH", "").strip(),
+            stt_model_path=(src.get("JARVIS_STT_MODEL_PATH") or (str(default_whisper) if default_whisper.is_dir() else "")).strip(),
             whisper_cpp_bin=(src.get("JARVIS_WHISPER_CPP_BIN") or "whisper-cli").strip(),
             tts_engine=(src.get("JARVIS_TTS_ENGINE") or "mock").strip().lower(),
             tts_voice=src.get("JARVIS_TTS_VOICE", "").strip(),
             piper_bin=(src.get("JARVIS_PIPER_BIN") or "piper").strip(),
-            piper_model_path=src.get("JARVIS_PIPER_MODEL_PATH", "").strip(),
+            piper_model_path=(src.get("JARVIS_PIPER_MODEL_PATH") or (str(default_piper) if default_piper.is_file() else "")).strip(),
             kokoro_model_path=src.get("JARVIS_KOKORO_MODEL_PATH", "").strip(),
             elevenlabs_api_key=src.get("ELEVENLABS_API_KEY", "").strip(),
             elevenlabs_voice_id=src.get("ELEVENLABS_VOICE_ID", "").strip(),

@@ -91,34 +91,47 @@ python3 -m src.main --debug
 
 To configure a cloud provider (**NVIDIA Nemotron**, **OpenRouter**, OpenAI, Gemini OpenAI-compat, Anthropic), a local Ollama / `llama.cpp` fallback, or optional voice engines (local Piper / optional ElevenLabs), copy `.env.example` to `.env` (git-ignored) and set the relevant values. Cloud HTTP requests automatically apply timeouts, bounded retries, exponential backoff, and `Retry-After` handling on `429`/`5xx`/network errors, then fall back to the local model when enabled.
 
-## Floating Orb & Full-Screen HUD (Phase F3 — Native Quickshell)
+## Floating Orb & Full-Screen HUD (Phases F3 & F3.1 — Native Quickshell)
 
-Launch the isolated J.A.R.V.I.S. floating orb and full-screen HUD (starts the `0600` Unix-socket IPC server automatically, stops both cleanly on `Ctrl+C`, never modifies Caelestia or Hyprland):
+Launch the isolated J.A.R.V.I.S. floating orb and full-screen HUD (starts the `0600` Unix-socket IPC server automatically using `tools/voice/bin/python` when available, stops both cleanly on `Ctrl+C`, never modifies Caelestia or Hyprland):
 
 ```fish
 fish ~/Documents/J.A.R.V.I.S/ui/quickshell/launch-hud.fish
+```
+
+To enable the real local hybrid voice pipeline (microphone starts **OFF** unless you click the mic control in the HUD or pass `--enable-mic`), configure `.env`:
+
+```ini
+JARVIS_PROVIDER=nvidia
+NVIDIA_API_KEY=<your key — keep in local .env only>
+JARVIS_CLOUD_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
+JARVIS_WAKE_ENGINE=openwakeword
+JARVIS_STT_ENGINE=faster_whisper
+JARVIS_TTS_ENGINE=piper
 ```
 
 - **Orb controls:** Left-click toggles the full-screen HUD; drag repositions; right-click toggles visual effects (`FX: ON/OFF`). A red badge appears if any approval card is pending.
 - **HUD keyboard shortcuts:** `Esc` closes the HUD; `Enter` submits the command/search/memory input.
 - **IPC security:** Local owner-only (`0600`) Unix-domain socket (`$XDG_RUNTIME_DIR/jarvis-hud.sock`), validated NDJSON capped at `64 KiB`, zero network/LAN ports. Pending approvals fail closed (denied) on timeout or disconnect.
 
-## Current Status (Phase F3 Complete — Floating Orb & Desktop HUD)
+## Current Status (Phases F3.1 & F4.1 Complete — Holographic HUD + Hybrid Wake-Word Voice)
 
 - **Phases A–E:** Complete (`hypruse 0.17.0`, `wtype`, desktop layer, core runtime, modular voice adapters).
 - **Phase F1:** Complete (NVIDIA Nemotron & OpenRouter presets, retries, exponential backoff, fallback).
 - **Phase F2:** Complete (`src/memory/` explicit SQLite memory with secret rejection; `src/audit/` append-only SQLite audit log; CLI commands `--memory-*` and `--audit-*`).
-- **Phase F3:** Complete (`src/ui/` secure Unix-socket NDJSON bridge + `src/interfaces/hud_server.py` + native Quickshell `ui/quickshell/` floating orb & full-screen HUD with approval cards, live memory/audit panels, voice controls, and `FX: ON/OFF`).
-- **Next milestones:** Browser automation, document reader, email integration, and approved local speech/LLM models.
-- **Installed:** `hypruse 0.17.0` (isolated in `tools/hypruse`, symlinked at `bin/hypruse`, cache in `cache/`). System packages `wtype 0.4-2.2` and pre-existing `quickshell 0.3.2`. Zero extra dependencies or models were added in Phases C–F3.
+- **Phases F3 & F3.1:** Complete (`src/ui/` secure Unix-socket NDJSON bridge + `src/interfaces/hud_server.py` + redesigned Quickshell `ui/quickshell/` floating 3D energy-sphere orb & frosted glass HUD with collapsible panels, approval cards, live memory/audit panels, voice/mic/amplitude controls, and `FX: ON/OFF`).
+- **Phase F4.1:** Complete (isolated Python `3.12` `tools/voice/` environment with `faster-whisper 1.2.1` + `av 18.1.1`, `piper-tts 1.9.2`, and `openwakeword 0.4.0`; local models under `models/`; continuous in-memory `WakeWordListener` with cooldown, pause/resume, reconnect, and sentence-chunked interruptible TTS; verified NVIDIA catalog model `nvidia/nemotron-3.5-lightning-30b-a3b`).
+- **Next milestones:** Live NVIDIA API test once the user configures `NVIDIA_API_KEY` locally in `.env`, plus browser automation, document reader, and email integration.
+- **Installed:** `hypruse 0.17.0` (`tools/hypruse`, symlinked at `bin/hypruse`), isolated voice runtime (`tools/voice`, Python `3.12.14`, `614M`), local models (`models/whisper/base.en` `141M`, `models/piper/en_US-lessac-medium.onnx` `61M`, `models/openwakeword/` `3.6M`). System packages `wtype 0.4-2.2` and pre-existing `quickshell 0.3.2`.
 - **Verified Working:**
   - `hypruse doctor` passed all 11 checks (`EXIT=0`).
-  - Live `quickshell -p ui/quickshell` + `hud_server` smoke test loaded cleanly with `0o600` socket, zero QML errors, and clean socket cleanup.
-  - `qmllint ui/quickshell/*.qml` passed with zero errors/warnings.
-  - Full automated suite (`python3 -m unittest discover -s tests -q`): **89/89 passed**.
-- **Voice Subsystem:** Modular `src/voice/` reusing Phase D `JarvisOrchestrator`, with PipeWire I/O (`pw-record`/`pw-play`), stdlib RMS VAD, push-to-talk fallback, wake-word adapters, local STT/TTS adapters (`faster-whisper`, `whisper.cpp`, `piper`, `kokoro`), optional `ElevenLabsTtsAdapter`, barge-in interruption, and clean shutdown. Real mic/STT/TTS hardware capture awaits approval to install optional engines and download models.
+  - Live `quickshell -p ui/quickshell` redesign verified via `grim` screenshots and `qmllint` (`EXIT=0`).
+  - Real local voice round-trip verified on CPU (`0 MB` VRAM, `655.7 MB` RSS with Whisper + OpenWakeWord loaded): Piper synthesized `"Hey Jarvis, what time is it?"` (`532 ms`), Faster-Whisper `base.en` INT8 transcribed it verbatim (`382 ms` warm), OpenWakeWord scored silence `0.0001` vs. synthesized wake phrase `0.9987`.
+  - Live PipeWire device discovery and single-frame in-memory mic capture verified (discarded immediately; no ambient recordings saved).
+  - Full automated suite (`python3 -m unittest discover -s tests -v`): **93/93 passed** (`19/19` voice tests also passed under `tools/voice/bin/python`).
+  - **Not live-tested yet:** Live NVIDIA API chat completion (`NVIDIA_API_KEY` is intentionally unset) and live spoken-aloud microphone wake-word triggering (Bluetooth Realme Buds T310 were disconnected during this test run).
 - **Architecture:** See [ARCHITECTURE.md](ARCHITECTURE.md) for the standalone J.A.R.V.I.S runtime design (separate from Antigravity, the development agent).
-- **Not Modified:** No Hyprland config files, Caelestia config, Fish config, shell PATH, or startup entries have been modified.
+- **Not Modified:** No Hyprland config files, Caelestia config, Fish config, PipeWire config, shell PATH, or startup entries have been modified.
 
 ## Documentation & Maintenance
 

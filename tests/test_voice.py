@@ -127,8 +127,9 @@ class TestVadAndWakeWord(unittest.TestCase):
 
     def test_openwakeword_reports_missing_dependency(self) -> None:
         adapter = OpenWakeWordAdapter(wake_phrase="jarvis", model_path="/nonexistent/model.onnx")
-        with self.assertRaises(VoiceDependencyError):
-            adapter.detect_frame(_pcm_tone(100))
+        with patch.dict(sys.modules, {"openwakeword.model": None}):
+            with self.assertRaises(VoiceDependencyError):
+                adapter.detect_frame(_pcm_tone(100))
 
 
 class TestSttAndTtsAdapters(unittest.TestCase):
@@ -148,12 +149,12 @@ class TestSttAndTtsAdapters(unittest.TestCase):
                 wc2.transcribe(_pcm_tone(500))
 
     def test_tts_missing_dependencies_and_models(self) -> None:
-        with patch("src.voice.tts.shutil.which", return_value=None):
+        with patch.object(PiperTtsAdapter, "_resolve_binary", return_value=None):
             piper = PiperTtsAdapter(model_path="/nonexistent.onnx")
             with self.assertRaises(VoiceDependencyError):
                 piper.synthesize("hello")
 
-        with patch("src.voice.tts.shutil.which", return_value="/usr/bin/piper"):
+        with patch.object(PiperTtsAdapter, "_resolve_binary", return_value="/usr/bin/piper"):
             piper2 = PiperTtsAdapter(model_path="/nonexistent.onnx")
             with self.assertRaises(VoiceModelError):
                 piper2.synthesize("hello")

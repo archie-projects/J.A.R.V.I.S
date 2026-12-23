@@ -31,6 +31,7 @@ from .tts import (
     TtsEngine,
 )
 from .vad import EnergyVad, SileroVadAdapter, VadEngine, pcm_s16le_rms
+from .wake_listener import WAKE_FRAME_BYTES, WAKE_FRAME_SAMPLES, WakeWordListener
 from .wake_word import (
     OpenWakeWordAdapter,
     PushToTalkTrigger,
@@ -71,7 +72,10 @@ __all__ = [
     "VoiceSession",
     "VoiceState",
     "VoiceTurnOutcome",
+    "WAKE_FRAME_BYTES",
+    "WAKE_FRAME_SAMPLES",
     "WakeWordEngine",
+    "WakeWordListener",
     "WhisperCppAdapter",
     "list_audio_devices",
     "parse_pactl_short",

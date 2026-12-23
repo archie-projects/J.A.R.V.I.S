@@ -9,6 +9,7 @@
 
 project-removable|bin/hypruse|Symlink to tools/hypruse/bin/hypruse (hypruse 0.17.0 CLI/MCP server)
 project-removable|tools/hypruse|Isolated uv virtual environment containing hypruse 0.17.0 and 28 dependencies
+project-removable|tools/voice|Isolated uv Python 3.12 virtual environment for local voice (faster-whisper, av<19, piper-tts, openwakeword)
 project-removable|tools/.gitignore|uv tool directory metadata created during install
 project-removable|tools/.lock|uv tool directory lockfile created during install
 project-cache-contents|cache|Project-local uv download cache (UV_CACHE_DIR); contents removed on uninstall
@@ -81,7 +82,8 @@ project-src|src/voice/vad.py|Stdlib RMS EnergyVad and optional Silero adapter
 project-src|src/voice/wake_word.py|PushToTalkTrigger, TranscriptWakeWord, optional openWakeWord adapter
 project-src|src/voice/stt.py|MockSttEngine, optional faster-whisper and whisper.cpp adapters
 project-src|src/voice/tts.py|MockTtsEngine, optional Piper, Kokoro, and ElevenLabs adapters
-project-src|src/voice/session.py|VoiceSession loop connected to JarvisOrchestrator
+project-src|src/voice/session.py|VoiceSession loop connected to JarvisOrchestrator (with sentence-chunked TTS)
+project-src|src/voice/wake_listener.py|Continuous in-memory WakeWordListener with cooldown, pause/resume, and reconnect
 project-src|src/main.py|Standalone runtime entry point
 project-doc|.env.example|Safe placeholder configuration template
 project-src|tests/disposable_gtk_app.py|Disposable GTK 3 test window for live Hypruse checks
@@ -93,6 +95,7 @@ project-src|tests/test_voice.py|Automated tests for src/voice and voice CLI
 project-src|tests/test_cloud_providers_f1.py|Mocked-network tests for Phase F1 presets, retries, backoff, and fallback
 project-src|tests/test_memory_and_audit.py|Tests for Phase F2 persistent memory, SQLite audit, and integration
 project-src|tests/test_hud_ipc.py|Tests for Phase F3 NDJSON protocol, Unix IPC security, and approval broker
+project-src|tests/test_voice_f4.py|Tests for Phase F4.1 WakeWordListener, hybrid voice flow, amplitude, and adapters
 
 # Pre-existing workspace directories (not created in Phase A, preserved)
 preexisting-dir|bin|Pre-existing workspace directory

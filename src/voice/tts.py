@@ -50,17 +50,40 @@ class PiperTtsAdapter:
         *,
         binary: str = "piper",
         model_path: str | Path = "",
-        timeout: float = 30.0,
+        timeout: float = 45.0,
     ) -> None:
         self.name = "piper"
         self.binary = binary
         self.model_path = Path(model_path) if model_path else None
         self.timeout = timeout
 
+    def _resolve_binary(self) -> str | None:
+        found = shutil.which(self.binary)
+        if found:
+            return found
+        # Check project-local isolated voice venv automatically.
+        local_candidate = Path(__file__).resolve().parents[2] / "tools" / "voice" / "bin" / "piper"
+        if local_candidate.is_file():
+            return str(local_candidate)
+        return None
+
+    def _sample_rate(self) -> int:
+        if self.model_path is None:
+            return 22050
+        meta_path = Path(str(self.model_path) + ".json")
+        if meta_path.is_file():
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                return int(meta.get("audio", {}).get("sample_rate", 22050))
+            except (OSError, ValueError, json.JSONDecodeError):
+                pass
+        return 22050
+
     def synthesize(self, text: str, *, voice: str = "") -> SynthesisResult:
         if not text.strip():
             return SynthesisResult(audio_bytes=b"", engine=self.name, voice=voice)
-        if shutil.which(self.binary) is None:
+        binary_path = self._resolve_binary()
+        if binary_path is None:
             raise VoiceDependencyError(
                 f"Piper binary '{self.binary}' not found. Automatic installs are disabled."
             )
@@ -70,7 +93,7 @@ class PiperTtsAdapter:
                 "Obtain approval before downloading voice models."
             )
         proc = subprocess.run(
-            [self.binary, "--model", str(self.model_path), "--output-raw"],
+            [binary_path, "--model", str(self.model_path), "--output-raw"],
             input=text.encode("utf-8"),
             capture_output=True,
             timeout=self.timeout,
@@ -79,10 +102,14 @@ class PiperTtsAdapter:
         if proc.returncode != 0:
             err = proc.stderr.decode("utf-8", errors="replace").strip()[:300]
             raise VoiceError(f"Piper synthesis failed (exit {proc.returncode}): {err}")
+        sr = self._sample_rate()
+        from .stt import pcm_to_wav_bytes
+
+        wav_bytes = pcm_to_wav_bytes(proc.stdout, sample_rate=sr, channels=1)
         return SynthesisResult(
-            audio_bytes=proc.stdout,
-            sample_rate=22050,
-            audio_format="pcm_s16le",
+            audio_bytes=wav_bytes,
+            sample_rate=sr,
+            audio_format="wav",
             engine=self.name,
             voice=voice or self.model_path.stem,
         )

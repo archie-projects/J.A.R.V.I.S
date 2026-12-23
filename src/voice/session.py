@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from dataclasses import dataclass
 from typing import Callable
@@ -17,6 +18,32 @@ from .vad import VadEngine
 from .wake_word import TranscriptWakeWord, WakeWordEngine
 
 logger = logging.getLogger(__name__)
+
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def split_speech_chunks(text: str, *, max_chars: int = 240) -> list[str]:
+    """Split long replies on sentence boundaries for responsive, interruptible TTS."""
+    cleaned = text.strip()
+    if not cleaned:
+        return []
+    if len(cleaned) <= max_chars:
+        return [cleaned]
+    chunks: list[str] = []
+    current = ""
+    for sentence in _SENTENCE_SPLIT_RE.split(cleaned):
+        if not sentence:
+            continue
+        if not current:
+            current = sentence
+        elif len(current) + 1 + len(sentence) <= max_chars:
+            current = f"{current} {sentence}"
+        else:
+            chunks.append(current)
+            current = sentence
+    if current:
+        chunks.append(current)
+    return chunks
 
 StateCallback = Callable[[VoiceState, str], None]
 
@@ -196,11 +223,15 @@ class VoiceSession:
                 return VoiceTurnOutcome(text, reply, interrupted=True)
 
             self._set_state(VoiceState.SPEAKING, f"Speaking via {self.tts.name}...")
-            synth = self.tts.synthesize(reply, voice=self.config.tts_voice)
-            completed = self.audio_player.play(synth)
-            if not completed or self._interrupt_event.is_set():
-                self._set_state(VoiceState.IDLE, "Speech interrupted")
-                return VoiceTurnOutcome(text, reply, interrupted=True)
+            for chunk in split_speech_chunks(reply):
+                if self._stop_event.is_set() or self._interrupt_event.is_set():
+                    self._set_state(VoiceState.IDLE, "Speech interrupted")
+                    return VoiceTurnOutcome(text, reply, interrupted=True)
+                synth = self.tts.synthesize(chunk, voice=self.config.tts_voice)
+                completed = self.audio_player.play(synth)
+                if not completed or self._interrupt_event.is_set():
+                    self._set_state(VoiceState.IDLE, "Speech interrupted")
+                    return VoiceTurnOutcome(text, reply, interrupted=True)
 
             self._set_state(VoiceState.IDLE, "Ready")
             return VoiceTurnOutcome(text, reply)

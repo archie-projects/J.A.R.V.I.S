@@ -66,13 +66,35 @@ Installed by `uv tool install hypruse` with `UV_TOOL_DIR`, `UV_TOOL_BIN_DIR`, an
 
 *Note: `hypruse 0.17.0` requires Python `>=3.11`.*
 
+## Phase F4.1 Local Voice Environment (Isolated in `~/Documents/J.A.R.V.I.S/tools/voice`)
+
+Installed with `uv pip install` against the pre-existing `uv`-managed Python `3.12.14` (`32` packages total, `614 MB` on disk). Uses CPU ONNX / INT8 (`0 MB` GPU VRAM). Core packages:
+
+| Package | Version | Purpose |
+| :--- | :--- | :--- |
+| `faster-whisper` | `1.2.1` | Local speech-to-text (`base.en`, CPU `int8`) |
+| `av` | `18.1.1` | Pinned `<19` because `faster-whisper 1.2.1` passes `metadata_errors`, removed in PyAV 19 |
+| `ctranslate2` | `4.9.4` | Quantized Transformer inference backend |
+| `onnxruntime` | `1.32.0` | CPU ONNX Runtime for Piper & openWakeWord |
+| `openwakeword` | `0.4.0` | Local `hey_jarvis_v0.1` wake-word detection |
+| `piper-tts` | `1.9.2` | Local neural TTS CLI (`tools/voice/bin/piper`) |
+| `numpy` | `2.5.5` | Audio array handling |
+| `scipy` | `1.18.1` | Signal processing dependency for openWakeWord |
+| `huggingface-hub` | `2.8.0` | Model download utility (cache in `cache/hf/`) |
+
+### Downloaded Local Voice Models (`~/Documents/J.A.R.V.I.S/models/`, git-ignored)
+
+| Path | Size | Purpose |
+| :--- | :--- | :--- |
+| `models/whisper/base.en/` | `141 MB` | Faster-Whisper `base.en` INT8 STT (`Systran/faster-whisper-base.en`) |
+| `models/piper/en_US-lessac-medium.onnx{,.json}` | `61 MB` | Piper English medium voice (`rhasspy/piper-voices` v1.0.0) |
+| `models/openwakeword/{hey_jarvis_v0.1,melspectrogram,embedding_model}.onnx` | `3.6 MB` | Bundled openWakeWord `0.4.0` ONNX models copied into `models/` |
+
 ## Optional / Future Phase Dependencies (Not Yet Installed)
 
-Planned for subsequent phases — **not** installed during Phase A:
+Planned for subsequent phases:
 
-- **Voice (Local):** Wake word engine, local STT (e.g., Whisper / faster-whisper), local TTS (e.g., Piper / Kokoro), audio I/O (PipeWire / PortAudio bindings).
-- **Voice (Cloud, optional):** ElevenLabs API client.
-- **LLM & Vision:** Cloud API SDKs and local fallback runtime (e.g., llama.cpp / Ollama / vLLM sized for 8 GB VRAM).
-- **UI:** Floating orb and full-screen HUD framework (Wayland layer-shell / Quickshell / GTK4 / Qt).
-- **Automation & Integrations:** Browser research tools, document readers, persistent memory store, email integration.
+- **Voice (Cloud, optional):** ElevenLabs HTTPS adapter is already built in using Python stdlib (`ELEVENLABS_API_KEY` not required).
+- **LLM & Vision:** Local fallback runtime (`ollama` / `llama.cpp` server sized for 8 GB VRAM) — not installed yet.
+- **Automation & Integrations:** Browser research tools (Playwright/CDP), document readers, email integration.
 - **Accessibility flags (optional):** `--force-renderer-accessibility` + `hypruse a11y on` for Electron/Chromium apps that do not expose AT-SPI trees by default (e.g., Spotify, VS Code).

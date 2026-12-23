@@ -17,8 +17,13 @@ end
 cd "$project_root"
 set -x JARVIS_HUD_SOCKET "$sock_path"
 
-echo "Starting J.A.R.V.I.S. HUD IPC server on $sock_path ..."
-python3 -m src.interfaces.hud_server --socket "$sock_path" $argv &
+set -l py_bin python3
+if test -x "$project_root/tools/voice/bin/python"
+    set py_bin "$project_root/tools/voice/bin/python"
+end
+
+echo "Starting J.A.R.V.I.S. HUD IPC server on $sock_path (using $py_bin) ..."
+$py_bin -m src.interfaces.hud_server --socket "$sock_path" $argv &
 set -l server_pid $last_pid
 
 sleep 0.4

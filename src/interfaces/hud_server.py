@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import signal
-import sys
 import threading
 from pathlib import Path
 from typing import Sequence
@@ -25,7 +25,92 @@ from src.runtime import (
     register_memory_tools,
 )
 from src.ui import HudBridgeService, HudSocketServer, default_socket_path
-from src.voice import VoiceConfig
+from src.voice import (
+    ElevenLabsTtsAdapter,
+    EnergyVad,
+    FasterWhisperAdapter,
+    OpenWakeWordAdapter,
+    PipeWireAudioInput,
+    PipeWireAudioPlayer,
+    PiperTtsAdapter,
+    PushToTalkTrigger,
+    VoiceConfig,
+    VoiceSession,
+    WakeWordListener,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _build_live_voice(
+    voice_cfg: VoiceConfig,
+    orchestrator: JarvisOrchestrator,
+    bridge: HudBridgeService,
+) -> tuple[VoiceSession | None, WakeWordListener | None]:
+    """Attach a real local/hybrid VoiceSession + WakeWordListener when configured."""
+    if voice_cfg.stt_engine == "mock" and voice_cfg.tts_engine == "mock":
+        return None, None
+
+    if voice_cfg.stt_engine == "faster_whisper":
+        stt = FasterWhisperAdapter(
+            model_size=voice_cfg.stt_model_size,
+            model_path=voice_cfg.stt_model_path,
+            device=voice_cfg.stt_device,
+            compute_type=voice_cfg.stt_compute_type,
+        )
+    else:
+        return None, None
+
+    if voice_cfg.tts_engine == "piper":
+        tts = PiperTtsAdapter(binary=voice_cfg.piper_bin, model_path=voice_cfg.piper_model_path)
+    elif voice_cfg.tts_engine == "elevenlabs":
+        tts = ElevenLabsTtsAdapter(
+            api_key=voice_cfg.elevenlabs_api_key,
+            voice_id=voice_cfg.elevenlabs_voice_id,
+            model_id=voice_cfg.elevenlabs_model_id,
+        )
+    else:
+        return None, None
+
+    if voice_cfg.wake_word_engine == "openwakeword":
+        wake = OpenWakeWordAdapter(
+            wake_phrase=voice_cfg.wake_phrase,
+            model_path=voice_cfg.wake_model_path,
+            melspec_model_path=voice_cfg.wake_melspec_path,
+            embedding_model_path=voice_cfg.wake_embedding_path,
+            threshold=voice_cfg.wake_threshold,
+        )
+    else:
+        wake = PushToTalkTrigger(wake_phrase=voice_cfg.wake_phrase)
+
+    def _make_input() -> PipeWireAudioInput:
+        return PipeWireAudioInput(
+            device=voice_cfg.input_device,
+            sample_rate=voice_cfg.sample_rate,
+            channels=voice_cfg.channels,
+        )
+
+    session = VoiceSession(
+        orchestrator,
+        audio_input=_make_input(),
+        audio_player=PipeWireAudioPlayer(device=voice_cfg.output_device),
+        vad=EnergyVad(threshold=voice_cfg.vad_threshold),
+        stt=stt,
+        tts=tts,
+        wake_word=wake,
+        config=voice_cfg,
+        on_state=bridge.on_voice_state,
+    )
+    listener = WakeWordListener(
+        session=session,
+        audio_input_factory=_make_input,
+        wake_engine=wake,
+        cooldown_seconds=voice_cfg.wake_cooldown_seconds,
+        on_amplitude=bridge.on_amplitude,
+        on_state=bridge.on_voice_state,
+        on_turn=bridge.on_voice_turn,
+    )
+    return session, listener
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -38,6 +123,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", default=None, help="Override JARVIS_CLOUD_MODEL.")
     parser.add_argument("--env-file", default=None, help="Optional .env path.")
     parser.add_argument("--no-desktop-tools", action="store_true", help="Disable Hypruse desktop tools.")
+    parser.add_argument("--enable-mic", action="store_true", help="Explicitly enable microphone/wake-word on launch.")
     parser.add_argument("--debug", action="store_true", help="Enable debug logging.")
     return parser
 
@@ -51,8 +137,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     env_path = Path(args.env_file) if args.env_file else Path(__file__).resolve().parents[2] / ".env"
     merged_env = dict(load_dotenv(env_path))
-    import os
-
     merged_env.update(os.environ)
 
     runtime_cfg = RuntimeConfig.from_env(
@@ -63,7 +147,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         debug_override=args.debug or None,
     )
     voice_cfg = VoiceConfig.from_env(merged_env)
-    secrets = (runtime_cfg.cloud_api_key,) if runtime_cfg.cloud_api_key else ()
+    secrets = tuple(
+        s for s in (runtime_cfg.cloud_api_key, voice_cfg.elevenlabs_api_key) if s
+    )
 
     memory_store = MemoryStore(runtime_cfg.memory_db_path, secrets=secrets) if runtime_cfg.memory_enabled else None
     audit_store = AuditStore(runtime_cfg.audit_db_path, secrets=secrets) if runtime_cfg.audit_enabled else None
@@ -106,6 +192,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         client = HypruseClient(binary=runtime_cfg.hypruse_bin)
         register_desktop_tools(registry, client=client, policy=policy)
 
+    try:
+        v_session, v_listener = _build_live_voice(voice_cfg, orchestrator, bridge)
+        if v_session is not None and v_listener is not None:
+            bridge.voice_session = v_session
+            bridge.wake_listener = v_listener
+            if args.enable_mic:
+                v_listener.start(enabled=True)
+    except Exception as exc:
+        logger.warning("Voice initialization deferred: %s", exc)
+
     sock_path = Path(args.socket) if args.socket else default_socket_path()
     server = HudSocketServer(bridge, socket_path=sock_path)
     bound_path = server.start()
@@ -123,6 +219,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         while not stop_event.is_set():
             stop_event.wait(0.25)
     finally:
+        if bridge.wake_listener is not None:
+            bridge.wake_listener.shutdown()
         server.stop()
         print("J.A.R.V.I.S. HUD IPC server stopped.", flush=True)
     return 0

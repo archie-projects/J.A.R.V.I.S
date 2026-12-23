@@ -112,7 +112,27 @@ Also verified live: `~/Documents/J.A.R.V.I.S/bin/hypruse desktop` succeeded and 
 - **Optional Hyprland integration (manual, user-controlled):** Add a keybind or `exec-once` line in your own `~/.config/hypr/hyprland.lua` only when you decide to autostart it.
 - **Uninstall:** `ui/quickshell/` is project-owned and removable directly; `uninstall.fish` leaves user data in `config/` and system `quickshell` untouched.
 
-## 8. Uninstalling
+## 8. NVIDIA Provider & Isolated Hybrid Voice Setup (Phase F4.1)
+
+- **Voice virtual environment:** `~/Documents/J.A.R.V.I.S/tools/voice/` (uses pre-existing `uv`-managed Python `3.12.14`; `av==18.1.1` pinned `<19` for `faster-whisper 1.2.1` compatibility).
+- **Local models (`models/`, git-ignored):**
+  - `models/whisper/base.en/` (`141 MB`, CPU `int8`)
+  - `models/piper/en_US-lessac-medium.onnx` + `.onnx.json` (`61 MB`, CPU ONNX)
+  - `models/openwakeword/` (`hey_jarvis_v0.1.onnx`, `melspectrogram.onnx`, `embedding_model.onnx`, `3.6 MB`)
+- **Configuring NVIDIA Nemotron (never paste API keys into chat or commit `.env`):**
+  1. Copy `.env.example` to `.env` inside `~/Documents/J.A.R.V.I.S/`.
+  2. Obtain an API key from NVIDIA Build and set `NVIDIA_API_KEY=...` in your local `.env`.
+  3. Set `JARVIS_PROVIDER=nvidia` (default verified model: `nvidia/nemotron-3.5-lightning-30b-a3b`).
+  4. To enable local voice with the HUD, also set:
+     ```ini
+     JARVIS_WAKE_ENGINE=openwakeword
+     JARVIS_STT_ENGINE=faster_whisper
+     JARVIS_TTS_ENGINE=piper
+     ```
+  5. Launch with `fish ~/Documents/J.A.R.V.I.S/ui/quickshell/launch-hud.fish` (automatically picks `tools/voice/bin/python`). The microphone stays **OFF** until you explicitly enable it in the HUD or pass `--enable-mic`.
+- **Measured CPU/RAM footprint (no GPU VRAM used):** `~511.5 MB` RSS after loading Faster-Whisper `base.en` INT8; `~655.7 MB` RSS with both Whisper and openWakeWord loaded.
+
+## 9. Uninstalling
 
 See [uninstall.fish](uninstall.fish). Always preview first:
 
