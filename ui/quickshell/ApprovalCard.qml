@@ -7,17 +7,17 @@ Rectangle {
     required property var approval
     signal decided(string requestId, bool approved)
 
-    radius: 8
-    color: "#E6221418"
+    radius: 14
+    color: "#AA241126"
     border.width: 1
     border.color: approval.risk_level === "high" ? Theme.danger : Theme.warn
-    implicitHeight: layout.implicitHeight + 20
+    implicitHeight: layout.implicitHeight + 22
 
     ColumnLayout {
         id: layout
         anchors.fill: parent
-        anchors.margins: 10
-        spacing: 6
+        anchors.margins: 12
+        spacing: 8
 
         RowLayout {
             Layout.fillWidth: true
@@ -30,10 +30,10 @@ Rectangle {
             }
             Item { Layout.fillWidth: true }
             Rectangle {
-                radius: 4
-                color: card.approval.risk_level === "high" ? "#44FF5252" : "#44FFD740"
-                implicitWidth: riskTxt.implicitWidth + 10
-                implicitHeight: riskTxt.implicitHeight + 4
+                radius: 6
+                color: card.approval.risk_level === "high" ? "#44FF5C77" : "#44FFD75A"
+                implicitWidth: riskTxt.implicitWidth + 12
+                implicitHeight: riskTxt.implicitHeight + 6
                 Text {
                     id: riskTxt
                     anchors.centerIn: parent
@@ -41,6 +41,7 @@ Rectangle {
                     color: Theme.textPrimary
                     font.family: Theme.fontMono
                     font.pixelSize: 10
+                    font.bold: true
                 }
             }
         }
@@ -59,7 +60,7 @@ Rectangle {
             text: card.approval.reason || "Sensitive action requires explicit confirmation."
             color: Theme.textSecondary
             font.family: Theme.fontSans
-            font.pixelSize: 11
+            font.pixelSize: 12
             wrapMode: Text.Wrap
         }
 
@@ -69,9 +70,9 @@ Rectangle {
 
             Rectangle {
                 Layout.fillWidth: true
-                height: 28
-                radius: 5
-                color: approveArea.containsMouse ? "#331DE9B6" : "#1F1DE9B6"
+                height: 32
+                radius: 8
+                color: approveArea.containsMouse ? "#442CF5C5" : "#222CF5C5"
                 border.color: Theme.ok
                 border.width: 1
                 Text {
@@ -93,9 +94,9 @@ Rectangle {
 
             Rectangle {
                 Layout.fillWidth: true
-                height: 28
-                radius: 5
-                color: denyArea.containsMouse ? "#33FF5252" : "#1FFF5252"
+                height: 32
+                radius: 8
+                color: denyArea.containsMouse ? "#44FF5C77" : "#22FF5C77"
                 border.color: Theme.danger
                 border.width: 1
                 Text {

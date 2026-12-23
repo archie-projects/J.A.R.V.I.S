@@ -23,6 +23,9 @@ Item {
     property string voiceDetail: ""
     property string lastTranscript: ""
     property bool voiceReady: false
+    property bool micEnabled: false
+    property bool wakeActive: false
+    property real amplitude: 0.0
     property var voiceNotes: []
     property string lastError: ""
 
@@ -105,6 +108,8 @@ Item {
                 root.voiceDetail = msg.voice.detail || "";
                 root.lastTranscript = msg.voice.last_transcript || "";
                 root.voiceReady = !!msg.voice.ready;
+                root.micEnabled = !!msg.voice.mic_enabled;
+                root.wakeActive = !!msg.voice.wake_active;
                 root.voiceNotes = msg.voice.notes || [];
             }
             root.lastError = "";
@@ -116,6 +121,11 @@ Item {
         case "voice_state":
             root.voiceState = msg.voice_state || "idle";
             root.voiceDetail = msg.detail || "";
+            if (msg.mic_enabled !== undefined) root.micEnabled = !!msg.mic_enabled;
+            if (msg.wake_active !== undefined) root.wakeActive = !!msg.wake_active;
+            break;
+        case "amplitude":
+            root.amplitude = Math.max(0.0, Math.min(1.0, msg.level || 0.0));
             break;
         case "transcript":
             root.lastTranscript = msg.text || "";

@@ -2,29 +2,37 @@ pragma Singleton
 import QtQuick
 
 QtObject {
-    // Dark translucent glass surfaces
-    readonly property color bgBackdrop: "#D9030A14"
-    readonly property color bgPanel: "#B8071525"
-    readonly property color bgPanelAlt: "#990A1E34"
-    readonly property color bgCard: "#CC0C223A"
-    readonly property color bgInput: "#D9051220"
+    // Deep cosmic navy & frosted blue-purple glass palette (inspired by supplied references)
+    readonly property color bgVoid: "#030612"
+    readonly property color bgNavyTop: "#D9071026"
+    readonly property color bgNavyBottom: "#E6030612"
 
-    // Cyan / electric blue / subtle white accents
-    readonly property color cyan: "#00E5FF"
-    readonly property color cyanDim: "#6600E5FF"
-    readonly property color blue: "#2979FF"
-    readonly property color blueDim: "#552979FF"
-    readonly property color border: "#4D00E5FF"
-    readonly property color borderSubtle: "#2A7DD8FF"
-    readonly property color textPrimary: "#E8F8FF"
-    readonly property color textSecondary: "#9BC4D8"
-    readonly property color textMuted: "#608499"
+    readonly property color glassSurface: "#730D1B3B"
+    readonly property color glassSurfaceStrong: "#99101E44"
+    readonly property color glassCard: "#66142856"
+    readonly property color glassInput: "#8C07122B"
+    readonly property color glassHighlight: "#26A5E8FF"
+
+    // Cyan / electric blue / violet / magenta-purple illumination
+    readonly property color cyan: "#26E6FF"
+    readonly property color iceBlue: "#A8EEFF"
+    readonly property color blue: "#3B82FF"
+    readonly property color indigo: "#6C5CE7"
+    readonly property color violet: "#B24DFF"
+    readonly property color magenta: "#EC48FF"
+
+    // Borders & text
+    readonly property color borderCyan: "#663CE5FF"
+    readonly property color borderViolet: "#55B24DFF"
+    readonly property color borderSubtle: "#2E8CE4FF"
+    readonly property color textPrimary: "#EEF9FF"
+    readonly property color textSecondary: "#A9CBE2"
+    readonly property color textMuted: "#6F92AE"
 
     // Semantic state colors
-    readonly property color ok: "#1DE9B6"
-    readonly property color warn: "#FFD740"
-    readonly property color danger: "#FF5252"
-    readonly property color purple: "#7C4DFF"
+    readonly property color ok: "#2CF5C5"
+    readonly property color warn: "#FFD75A"
+    readonly property color danger: "#FF5C77"
 
     readonly property string fontSans: "Inter, Cantarell, sans-serif"
     readonly property string fontMono: "JetBrains Mono, Fira Code, monospace"
@@ -34,7 +42,7 @@ QtObject {
         case "listening":
             return ok
         case "transcribing":
-            return purple
+            return violet
         case "thinking":
             return blue
         case "speaking":
@@ -42,7 +50,24 @@ QtObject {
         case "error":
             return danger
         default:
-            return "#33C8FF"
+            return "#3AD8FF"
+        }
+    }
+
+    function stateSecondaryColor(state) {
+        switch ((state || "idle").toLowerCase()) {
+        case "listening":
+            return cyan
+        case "transcribing":
+            return magenta
+        case "thinking":
+            return magenta
+        case "speaking":
+            return violet
+        case "error":
+            return "#FF8A3D"
+        default:
+            return magenta
         }
     }
 

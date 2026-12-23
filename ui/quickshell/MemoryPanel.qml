@@ -8,47 +8,51 @@ ColumnLayout {
     property string selectedCategory: ""
     property int pendingDeleteId: -1
 
-    spacing: 8
+    spacing: 10
 
     RowLayout {
         Layout.fillWidth: true
         spacing: 6
         Rectangle {
             Layout.fillWidth: true
-            height: 30
-            radius: 5
-            color: Theme.bgInput
+            height: 34
+            radius: 9
+            color: Theme.glassInput
             border.color: Theme.borderSubtle
             border.width: 1
             TextInput {
                 id: searchBox
                 anchors.fill: parent
-                anchors.margins: 6
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                verticalAlignment: TextInput.AlignVCenter
                 color: Theme.textPrimary
-                font.family: Theme.fontMono
-                font.pixelSize: 11
+                font.family: Theme.fontSans
+                font.pixelSize: 12
                 clip: true
                 Text {
-                    anchors.fill: parent
+                    anchors.verticalCenter: parent.verticalCenter
                     text: "Search memories..."
                     color: Theme.textMuted
+                    font.pixelSize: 12
                     visible: !searchBox.text && !searchBox.activeFocus
                 }
                 onAccepted: panel.client.searchMemories(text, panel.selectedCategory)
             }
         }
         Rectangle {
-            width: 52
-            height: 30
-            radius: 5
-            color: searchBtn.containsMouse ? "#3300E5FF" : "#1A00E5FF"
-            border.color: Theme.border
+            width: 56
+            height: 34
+            radius: 9
+            color: searchBtn.containsMouse ? "#3326E6FF" : "#1A26E6FF"
+            border.color: Theme.borderCyan
             Text {
                 anchors.centerIn: parent
                 text: "FIND"
                 color: Theme.cyan
                 font.family: Theme.fontMono
                 font.pixelSize: 10
+                font.bold: true
             }
             MouseArea {
                 id: searchBtn
@@ -62,23 +66,23 @@ ColumnLayout {
 
     Flow {
         Layout.fillWidth: true
-        spacing: 4
+        spacing: 5
         Repeater {
             model: ["", "preference", "fact", "project", "decision"]
             delegate: Rectangle {
                 required property string modelData
-                radius: 4
-                height: 22
-                width: catTxt.implicitWidth + 12
-                color: panel.selectedCategory === modelData ? "#3300E5FF" : "#14FFFFFF"
+                radius: 7
+                height: 24
+                width: catTxt.implicitWidth + 14
+                color: panel.selectedCategory === modelData ? "#3326E6FF" : "#14FFFFFF"
                 border.color: panel.selectedCategory === modelData ? Theme.cyan : Theme.borderSubtle
                 Text {
                     id: catTxt
                     anchors.centerIn: parent
                     text: modelData === "" ? "ALL" : modelData.toUpperCase()
-                    color: panel.selectedCategory === modelData ? Theme.cyan : Theme.textSecondary
+                    color: panel.selectedCategory === modelData ? Theme.iceBlue : Theme.textSecondary
                     font.family: Theme.fontMono
-                    font.pixelSize: 9
+                    font.pixelSize: 10
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -97,22 +101,25 @@ ColumnLayout {
         spacing: 6
         Rectangle {
             Layout.fillWidth: true
-            height: 30
-            radius: 5
-            color: Theme.bgInput
+            height: 34
+            radius: 9
+            color: Theme.glassInput
             border.color: Theme.borderSubtle
             TextInput {
                 id: addBox
                 anchors.fill: parent
-                anchors.margins: 6
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                verticalAlignment: TextInput.AlignVCenter
                 color: Theme.textPrimary
                 font.family: Theme.fontSans
-                font.pixelSize: 11
+                font.pixelSize: 12
                 clip: true
                 Text {
-                    anchors.fill: parent
+                    anchors.verticalCenter: parent.verticalCenter
                     text: "Save explicit memory (no secrets)..."
                     color: Theme.textMuted
+                    font.pixelSize: 12
                     visible: !addBox.text && !addBox.activeFocus
                 }
                 onAccepted: {
@@ -124,10 +131,10 @@ ColumnLayout {
             }
         }
         Rectangle {
-            width: 52
-            height: 30
-            radius: 5
-            color: saveBtn.containsMouse ? "#331DE9B6" : "#1A1DE9B6"
+            width: 56
+            height: 34
+            radius: 9
+            color: saveBtn.containsMouse ? "#332CF5C5" : "#1A2CF5C5"
             border.color: Theme.ok
             Text {
                 anchors.centerIn: parent
@@ -135,6 +142,7 @@ ColumnLayout {
                 color: Theme.ok
                 font.family: Theme.fontMono
                 font.pixelSize: 10
+                font.bold: true
             }
             MouseArea {
                 id: saveBtn
@@ -151,24 +159,36 @@ ColumnLayout {
         }
     }
 
+    Text {
+        visible: panel.client.memories.length === 0
+        Layout.fillWidth: true
+        Layout.topMargin: 16
+        horizontalAlignment: Text.AlignHCenter
+        text: "No saved memories yet.\nAdd preferences or facts explicitly above."
+        color: Theme.textMuted
+        font.family: Theme.fontSans
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+    }
+
     ListView {
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true
-        spacing: 6
+        spacing: 8
         model: panel.client.memories
         delegate: Rectangle {
             required property var modelData
             width: ListView.view.width
-            radius: 6
-            color: Theme.bgCard
+            radius: 10
+            color: Theme.glassCard
             border.color: Theme.borderSubtle
-            implicitHeight: memCol.implicitHeight + 14
+            implicitHeight: memCol.implicitHeight + 16
 
             ColumnLayout {
                 id: memCol
                 anchors.fill: parent
-                anchors.margins: 7
+                anchors.margins: 9
                 spacing: 4
 
                 RowLayout {
@@ -177,20 +197,21 @@ ColumnLayout {
                         text: "#" + modelData.id + " · " + (modelData.category || "explicit").toUpperCase()
                         color: Theme.cyan
                         font.family: Theme.fontMono
-                        font.pixelSize: 9
+                        font.pixelSize: 10
+                        font.bold: true
                     }
                     Text {
                         text: "IMP " + modelData.importance + "/5"
                         color: Theme.textMuted
                         font.family: Theme.fontMono
-                        font.pixelSize: 9
+                        font.pixelSize: 10
                     }
                     Item { Layout.fillWidth: true }
                     Text {
-                        text: panel.pendingDeleteId === modelData.id ? "CONFIRM?" : "DEL"
+                        text: panel.pendingDeleteId === modelData.id ? "CONFIRM?" : "DELETE"
                         color: panel.pendingDeleteId === modelData.id ? Theme.danger : Theme.textMuted
                         font.family: Theme.fontMono
-                        font.pixelSize: 9
+                        font.pixelSize: 10
                         font.bold: panel.pendingDeleteId === modelData.id
                         MouseArea {
                             anchors.fill: parent
@@ -212,7 +233,7 @@ ColumnLayout {
                     text: modelData.content || ""
                     color: Theme.textPrimary
                     font.family: Theme.fontSans
-                    font.pixelSize: 11
+                    font.pixelSize: 12
                     wrapMode: Text.Wrap
                 }
             }
