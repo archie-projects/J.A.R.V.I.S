@@ -21,6 +21,22 @@ from .models import (
     VoiceModelError,
     VoiceState,
 )
+from .session import VoiceSession, VoiceTurnOutcome
+from .stt import FasterWhisperAdapter, MockSttEngine, SttEngine, WhisperCppAdapter, pcm_to_wav_bytes
+from .tts import (
+    ElevenLabsTtsAdapter,
+    KokoroTtsAdapter,
+    MockTtsEngine,
+    PiperTtsAdapter,
+    TtsEngine,
+)
+from .vad import EnergyVad, SileroVadAdapter, VadEngine, pcm_s16le_rms
+from .wake_word import (
+    OpenWakeWordAdapter,
+    PushToTalkTrigger,
+    TranscriptWakeWord,
+    WakeWordEngine,
+)
 
 __all__ = [
     "AudioDevice",
@@ -28,18 +44,38 @@ __all__ = [
     "AudioInputStream",
     "AudioPlayer",
     "CANDIDATE_MODELS",
+    "ElevenLabsTtsAdapter",
+    "EnergyVad",
+    "FasterWhisperAdapter",
+    "KokoroTtsAdapter",
     "MockAudioInput",
     "MockAudioPlayer",
+    "MockSttEngine",
+    "MockTtsEngine",
+    "OpenWakeWordAdapter",
     "PipeWireAudioInput",
     "PipeWireAudioPlayer",
+    "PiperTtsAdapter",
+    "PushToTalkTrigger",
+    "SileroVadAdapter",
+    "SttEngine",
     "SynthesisResult",
     "Transcript",
+    "TranscriptWakeWord",
+    "TtsEngine",
+    "VadEngine",
     "VoiceConfig",
     "VoiceDependencyError",
     "VoiceError",
     "VoiceModelError",
+    "VoiceSession",
     "VoiceState",
+    "VoiceTurnOutcome",
+    "WakeWordEngine",
+    "WhisperCppAdapter",
     "list_audio_devices",
     "parse_pactl_short",
+    "pcm_s16le_rms",
+    "pcm_to_wav_bytes",
     "resolve_device",
 ]
