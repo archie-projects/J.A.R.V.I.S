@@ -1,0 +1,655 @@
+"""Secure Unix-domain socket bridge connecting the Quickshell HUD to J.A.R.V.I.S."""
+
+from __future__ import annotations
+
+import logging
+import os
+import socket
+import sqlite3
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from src.audit import AuditStatus, AuditStore, sanitize_for_audit
+from src.desktop.models import ActionCategory, PermissionRequest, PolicyOutcome
+from src.desktop.policy import ApprovalHandler
+from src.memory import MemorySecurityError, MemoryStore
+from src.runtime import JarvisOrchestrator, RuntimeConfig
+from src.voice import VoiceConfig, VoiceSession, VoiceState
+
+from .protocol import MAX_MESSAGE_BYTES, ProtocolError, encode_message, parse_client_message
+
+logger = logging.getLogger(__name__)
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+MAX_CLIENTS = 8
+
+_HIGH_RISK_CATEGORIES = frozenset({
+    ActionCategory.DESTRUCTIVE,
+    ActionCategory.PURCHASE,
+    ActionCategory.SEND_MESSAGE,
+    ActionCategory.CREDENTIAL_ACCESS,
+    ActionCategory.SYSTEM_CHANGE,
+    ActionCategory.PRIVILEGE_ESCALATION,
+})
+
+
+def default_socket_path() -> Path:
+    """Resolve the owner-only Unix socket path (prefers $XDG_RUNTIME_DIR)."""
+    override = os.environ.get("JARVIS_HUD_SOCKET", "").strip()
+    if override:
+        return Path(override)
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    if runtime_dir and Path(runtime_dir).is_dir():
+        return Path(runtime_dir) / "jarvis-hud.sock"
+    return PROJECT_ROOT / "config" / "jarvis-hud.sock"
+
+
+def _risk_level(category: ActionCategory) -> str:
+    if category in _HIGH_RISK_CATEGORIES:
+        return "high"
+    if category in (ActionCategory.WINDOW_DESTRUCTIVE, ActionCategory.CLIPBOARD):
+        return "medium"
+    return "low"
+
+
+@dataclass
+class PendingApproval:
+    """Tracks one live approval request awaiting explicit user decision in the HUD."""
+
+    request_id: str
+    action: str
+    category: str
+    risk_level: str
+    reason: str
+    target: str
+    details: str
+    created_at: float = field(default_factory=time.time)
+    event: threading.Event = field(default_factory=threading.Event)
+    approved: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "request_id": self.request_id,
+            "action": self.action,
+            "category": self.category,
+            "risk_level": self.risk_level,
+            "reason": self.reason,
+            "target": self.target,
+            "details": self.details,
+            "created_at": self.created_at,
+        }
+
+
+class HudBridgeService:
+    """Mediates HUD events and commands against the real J.A.R.V.I.S. runtime."""
+
+    def __init__(
+        self,
+        orchestrator: JarvisOrchestrator,
+        *,
+        runtime_config: RuntimeConfig | None = None,
+        voice_config: VoiceConfig | None = None,
+        voice_session: VoiceSession | None = None,
+        memory_store: MemoryStore | None = None,
+        audit_store: AuditStore | None = None,
+        approval_timeout_seconds: float = 120.0,
+        broadcast_fn: Callable[[str, dict[str, Any]], None] | None = None,
+    ) -> None:
+        self.orchestrator = orchestrator
+        self.runtime_config = runtime_config or RuntimeConfig()
+        self.voice_config = voice_config or VoiceConfig()
+        self.voice_session = voice_session
+        self.memory_store = memory_store or orchestrator.memory_store
+        self.audit_store = audit_store or orchestrator.dispatcher.audit_store
+        self.approval_timeout_seconds = max(1.0, float(approval_timeout_seconds))
+        self._broadcast_fn = broadcast_fn
+
+        self._lock = threading.Lock()
+        self._pending_approvals: dict[str, PendingApproval] = {}
+        self._conversation: list[dict[str, Any]] = []
+        self._recent_activity: list[dict[str, Any]] = []
+        self._voice_state: str = VoiceState.IDLE.value
+        self._voice_detail: str = ""
+        self._last_transcript: str = ""
+        self._assistant_state: str = "idle"
+        self._hud_visible: bool = False
+        self._busy = False
+        self._cancel_requested = threading.Event()
+
+    def set_broadcast(self, fn: Callable[[str, dict[str, Any]], None]) -> None:
+        self._broadcast_fn = fn
+
+    def _emit(self, msg_type: str, payload: dict[str, Any]) -> None:
+        if self._broadcast_fn is not None:
+            self._broadcast_fn(msg_type, payload)
+
+    def _add_activity(self, label: str, kind: str = "info") -> None:
+        item = {"ts": round(time.time(), 1), "label": label, "kind": kind}
+        with self._lock:
+            self._recent_activity.insert(0, item)
+            del self._recent_activity[12:]
+
+    def _set_assistant_state(self, state: str, detail: str = "") -> None:
+        with self._lock:
+            self._assistant_state = state
+        self._emit("state", {"assistant_state": state, "detail": detail})
+
+    def on_voice_state(self, state: VoiceState, detail: str = "") -> None:
+        """Callback suitable for `VoiceSession(on_state=bridge.on_voice_state)`."""
+        with self._lock:
+            self._voice_state = state.value
+            self._voice_detail = detail
+        self._emit("voice_state", {"voice_state": state.value, "detail": detail})
+        mapped = {
+            VoiceState.IDLE: "idle",
+            VoiceState.LISTENING: "listening",
+            VoiceState.TRANSCRIBING: "transcribing",
+            VoiceState.THINKING: "thinking",
+            VoiceState.SPEAKING: "speaking",
+            VoiceState.INTERRUPTED: "idle",
+            VoiceState.ERROR: "error",
+            VoiceState.STOPPED: "idle",
+        }.get(state, "idle")
+        self._set_assistant_state(mapped, detail)
+
+    def make_approval_handler(self) -> ApprovalHandler:
+        """Build an ApprovalHandler that displays visual cards and waits explicitly."""
+
+        def _handle(request: PermissionRequest, outcome: PolicyOutcome) -> bool:
+            req_id = uuid.uuid4().hex[:12]
+            target = str(request.args.get("address") or request.args.get("name") or "")
+            sanitized_args = str(sanitize_for_audit(request.args)) if request.args else "{}"
+            pending = PendingApproval(
+                request_id=req_id,
+                action=request.action,
+                category=outcome.category.value,
+                risk_level=_risk_level(outcome.category),
+                reason=outcome.reason,
+                target=target,
+                details=sanitized_args,
+            )
+            with self._lock:
+                self._pending_approvals[req_id] = pending
+
+            self._add_activity(f"Approval requested: {request.action}", "approval")
+            self._emit("approval_request", pending.to_dict())
+
+            resolved = pending.event.wait(timeout=self.approval_timeout_seconds)
+            with self._lock:
+                self._pending_approvals.pop(req_id, None)
+
+            approved = bool(resolved and pending.approved)
+            reason = (
+                "User approved via HUD."
+                if approved
+                else ("Approval timed out (denied by default)." if not resolved else "User denied via HUD.")
+            )
+            if self.audit_store is not None:
+                self.audit_store.record_safely(
+                    tool_name=request.action,
+                    action_name=request.action,
+                    category=outcome.category.value,
+                    target=target,
+                    approval_status="approved" if approved else "declined",
+                    status=AuditStatus.APPROVED if approved else AuditStatus.DECLINED,
+                    summary=reason,
+                    failure_reason=None if approved else reason,
+                    metadata={"args": request.args},
+                )
+            self._emit(
+                "approval_resolved",
+                {"request_id": req_id, "approved": approved, "reason": reason},
+            )
+            self._add_activity(
+                f"{'Approved' if approved else 'Denied'}: {request.action}",
+                "ok" if approved else "warn",
+            )
+            return approved
+
+        return _handle
+
+    def deny_all_pending_approvals(self, reason: str = "HUD client disconnected.") -> None:
+        """Fail closed: deny every pending approval if the HUD disconnects."""
+        with self._lock:
+            items = list(self._pending_approvals.values())
+        for pending in items:
+            pending.approved = False
+            pending.event.set()
+        if items:
+            self._add_activity(f"Denied {len(items)} pending approval(s): {reason}", "warn")
+
+    def voice_status(self) -> dict[str, Any]:
+        missing_notes: list[str] = []
+        if self.voice_config.stt_engine == "mock":
+            missing_notes.append("STT is in mock mode (no speech model downloaded yet).")
+        if self.voice_config.tts_engine == "mock":
+            missing_notes.append("TTS is in mock mode (Piper/Kokoro/ElevenLabs not active).")
+        if self.voice_session is None:
+            missing_notes.append("No live audio session attached.")
+        return {
+            "voice_state": self._voice_state,
+            "detail": self._voice_detail,
+            "stt_engine": self.voice_config.stt_engine,
+            "tts_engine": self.voice_config.tts_engine,
+            "wake_word_engine": self.voice_config.wake_word_engine,
+            "last_transcript": self._last_transcript,
+            "ready": self.voice_session is not None and self.voice_config.stt_engine != "mock",
+            "notes": missing_notes,
+        }
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            pending = [p.to_dict() for p in self._pending_approvals.values()]
+            convo = list(self._conversation[-40:])
+            activity = list(self._recent_activity)
+            assistant_state = self._assistant_state
+            hud_visible = self._hud_visible
+        return {
+            "connected": True,
+            "assistant_state": assistant_state,
+            "hud_visible": hud_visible,
+            "provider": self.orchestrator.provider.name,
+            "model": self.orchestrator.provider.model,
+            "tools_count": len(self.orchestrator.registry),
+            "voice": self.voice_status(),
+            "conversation": convo,
+            "recent_activity": activity,
+            "pending_approvals": pending,
+            "memories": self._safe_list_memories(limit=25),
+            "audit": self._safe_list_audit(limit=25),
+        }
+
+    def _safe_list_memories(
+        self,
+        *,
+        query: str = "",
+        category: str | None = None,
+        limit: int = 25,
+    ) -> list[dict[str, Any]]:
+        if self.memory_store is None:
+            return []
+        try:
+            records = (
+                self.memory_store.search(query, category=category or None, limit=limit)
+                if (query or category)
+                else self.memory_store.list_memories(limit=limit)
+            )
+            return [r.to_dict() for r in records]
+        except (sqlite3.Error, ValueError, OSError):
+            return []
+
+    def _safe_list_audit(
+        self,
+        *,
+        limit: int = 25,
+        status: str | None = None,
+        action: str | None = None,
+    ) -> list[dict[str, Any]]:
+        if self.audit_store is None:
+            return []
+        try:
+            return [
+                e.to_dict()
+                for e in self.audit_store.recent(
+                    limit=limit,
+                    status=status or None,
+                    action=action or None,
+                )
+            ]
+        except (sqlite3.Error, OSError):
+            return []
+
+    def handle_message(self, msg: dict[str, Any]) -> dict[str, Any]:
+        """Handle one validated client IPC command and return a response payload."""
+        mtype = msg["type"]
+        if mtype == "ping":
+            return {"type": "pong", "ts": time.time()}
+
+        if mtype == "get_state":
+            return {"type": "state_snapshot", **self.snapshot()}
+
+        if mtype == "hud_toggle":
+            with self._lock:
+                self._hud_visible = bool(msg["visible"]) if "visible" in msg else not self._hud_visible
+                vis = self._hud_visible
+            self._emit("hud_visibility", {"visible": vis})
+            return {"type": "ok", "hud_visible": vis}
+
+        if mtype == "approval_respond":
+            req_id = msg["request_id"]
+            approved = bool(msg["approved"])
+            with self._lock:
+                pending = self._pending_approvals.get(req_id)
+            if pending is None:
+                return {"type": "error", "error": f"Unknown or expired approval request '{req_id}'."}
+            pending.approved = approved
+            pending.event.set()
+            return {"type": "ok", "request_id": req_id, "approved": approved}
+
+        if mtype == "interrupt":
+            self._cancel_requested.set()
+            if self.voice_session is not None:
+                self.voice_session.interrupt()
+            self._set_assistant_state("idle", "Interrupted")
+            self._add_activity("Operation interrupted by user", "warn")
+            return {"type": "ok", "interrupted": True}
+
+        if mtype == "voice_stop_speaking":
+            if self.voice_session is not None:
+                self.voice_session.interrupt()
+            self._set_assistant_state("idle", "Speech stopped")
+            return {"type": "ok", "stopped": True}
+
+        if mtype in ("voice_start", "voice_ptt"):
+            return self._handle_voice_trigger(mtype)
+
+        if mtype == "voice_stop":
+            if self.voice_session is not None:
+                self.voice_session.interrupt()
+            self.on_voice_state(VoiceState.IDLE, "Microphone stopped")
+            return {"type": "ok", "voice_state": "idle"}
+
+        if mtype == "memory_list":
+            return {
+                "type": "memory_updated",
+                "memories": self._safe_list_memories(
+                    category=msg.get("category"),
+                    limit=int(msg.get("limit", 30)),
+                ),
+            }
+
+        if mtype == "memory_search":
+            return {
+                "type": "memory_updated",
+                "memories": self._safe_list_memories(
+                    query=str(msg.get("query") or ""),
+                    category=msg.get("category"),
+                    limit=int(msg.get("limit", 30)),
+                ),
+            }
+
+        if mtype == "memory_save":
+            if self.memory_store is None:
+                return {"type": "error", "error": "Memory store is disabled."}
+            try:
+                rec = self.memory_store.add(
+                    msg["content"],
+                    category=msg.get("category") or "explicit",
+                    tags=msg.get("tags") or (),
+                    project=str(msg.get("project") or self.runtime_config.memory_project),
+                    importance=int(msg.get("importance", 3)),
+                    source="hud_explicit",
+                )
+            except (MemorySecurityError, ValueError, sqlite3.Error, OSError) as exc:
+                self._add_activity("Memory save rejected", "warn")
+                return {"type": "error", "error": str(exc)}
+            self._add_activity(f"Saved memory #{rec.id}", "ok")
+            mems = self._safe_list_memories(limit=30)
+            self._emit("memory_updated", {"memories": mems})
+            return {"type": "memory_saved", "record": rec.to_dict(), "memories": mems}
+
+        if mtype == "memory_delete":
+            if self.memory_store is None:
+                return {"type": "error", "error": "Memory store is disabled."}
+            mem_id = int(msg["memory_id"])
+            deleted = self.memory_store.delete(mem_id)
+            if not deleted:
+                return {"type": "error", "error": f"Memory #{mem_id} not found."}
+            self._add_activity(f"Deleted memory #{mem_id}", "info")
+            mems = self._safe_list_memories(limit=30)
+            self._emit("memory_updated", {"memories": mems})
+            return {"type": "memory_deleted", "memory_id": mem_id, "memories": mems}
+
+        if mtype == "audit_recent":
+            return {
+                "type": "audit_updated",
+                "audit": self._safe_list_audit(
+                    limit=max(1, min(100, int(msg.get("limit", 25)))),
+                    status=msg.get("status"),
+                    action=msg.get("action"),
+                ),
+            }
+
+        if mtype == "send_message":
+            text = msg["text"].strip()
+            return self._handle_send_message(text)
+
+        return {"type": "error", "error": f"Unhandled message type '{mtype}'."}
+
+    def _handle_voice_trigger(self, trigger_type: str) -> dict[str, Any]:
+        if self.voice_session is None:
+            note = (
+                "Voice hardware session is not attached yet. "
+                "Install/configure STT & TTS models (Phase E) or run voice_cli."
+            )
+            self._emit("voice_state", {"voice_state": "error", "detail": note})
+            self._add_activity("Voice unavailable (no live session)", "warn")
+            return {"type": "error", "error": note}
+
+        def _worker() -> None:
+            outcome = self.voice_session.run_turn()  # type: ignore[union-attr]
+            if outcome.transcript:
+                with self._lock:
+                    self._last_transcript = outcome.transcript
+                    self._conversation.append({"role": "user", "text": outcome.transcript, "source": "voice"})
+                self._emit("transcript", {"text": outcome.transcript})
+                self._emit("chat_append", {"role": "user", "text": outcome.transcript, "source": "voice"})
+            if outcome.reply:
+                with self._lock:
+                    self._conversation.append({"role": "assistant", "text": outcome.reply, "source": "voice"})
+                self._emit("chat_append", {"role": "assistant", "text": outcome.reply, "source": "voice"})
+            if outcome.error:
+                self._emit("error", {"error": outcome.error})
+            self._emit("audit_updated", {"audit": self._safe_list_audit(limit=25)})
+
+        threading.Thread(target=_worker, name=f"jarvis-{trigger_type}", daemon=True).start()
+        return {"type": "ok", "voice_triggered": trigger_type}
+
+    def _handle_send_message(self, text: str) -> dict[str, Any]:
+        with self._lock:
+            if self._busy:
+                return {"type": "error", "error": "Assistant is busy processing a turn. Interrupt first."}
+            self._busy = True
+            self._cancel_requested.clear()
+            self._conversation.append({"role": "user", "text": text, "source": "text"})
+
+        self._emit("chat_append", {"role": "user", "text": text, "source": "text"})
+        self._set_assistant_state("thinking", "Processing request...")
+        self._add_activity(f"Prompt: {text[:48]}", "info")
+
+        def _run_turn() -> None:
+            try:
+                result = self.orchestrator.handle_user_message(text)
+                if self._cancel_requested.is_set():
+                    self._set_assistant_state("idle", "Cancelled")
+                    return
+                with self._lock:
+                    self._conversation.append({
+                        "role": "assistant",
+                        "text": result.reply,
+                        "provider": result.provider,
+                        "model": result.model,
+                        "status": result.stopped_reason,
+                    })
+                self._emit(
+                    "chat_append",
+                    {
+                        "role": "assistant",
+                        "text": result.reply,
+                        "provider": result.provider,
+                        "model": result.model,
+                        "status": result.stopped_reason,
+                    },
+                )
+                if result.stopped_reason == "provider_error":
+                    self._set_assistant_state("error", result.error or "Provider error")
+                    self._add_activity("Provider error", "error")
+                else:
+                    self._set_assistant_state("idle", "Ready")
+                    self._add_activity(f"Reply ({result.steps_used} step(s))", "ok")
+                self._emit("audit_updated", {"audit": self._safe_list_audit(limit=25)})
+            except Exception as exc:  # pragma: no cover - defensive guard
+                logger.error("HUD turn error: %s", exc)
+                self._set_assistant_state("error", str(exc))
+                self._emit("error", {"error": str(exc)})
+            finally:
+                with self._lock:
+                    self._busy = False
+
+        threading.Thread(target=_run_turn, name="jarvis-hud-turn", daemon=True).start()
+        return {"type": "accepted", "text": text}
+
+
+class HudSocketServer:
+    """Owner-only (0600) Unix-domain socket server speaking NDJSON to the HUD."""
+
+    def __init__(
+        self,
+        service: HudBridgeService,
+        socket_path: str | Path | None = None,
+    ) -> None:
+        self.service = service
+        self.socket_path = Path(socket_path) if socket_path else default_socket_path()
+        self._server_sock: socket.socket | None = None
+        self._clients_lock = threading.Lock()
+        self._clients: set[socket.socket] = set()
+        self._stop_event = threading.Event()
+        self._accept_thread: threading.Thread | None = None
+        self.service.set_broadcast(self.broadcast)
+
+    def start(self) -> Path:
+        if self.socket_path.is_symlink():
+            raise RuntimeError(f"Refusing to bind Unix socket over symlink: {self.socket_path}")
+        self.socket_path.parent.mkdir(parents=True, exist_ok=True)
+        if self.socket_path.exists():
+            self.socket_path.unlink()
+
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        old_umask = os.umask(0o177)
+        try:
+            sock.bind(str(self.socket_path))
+        finally:
+            os.umask(old_umask)
+        os.chmod(self.socket_path, 0o600)
+        sock.listen(MAX_CLIENTS)
+        sock.settimeout(0.25)
+
+        self._server_sock = sock
+        self._stop_event.clear()
+        self._accept_thread = threading.Thread(target=self._accept_loop, name="jarvis-hud-accept", daemon=True)
+        self._accept_thread.start()
+        return self.socket_path
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self.service.deny_all_pending_approvals("HUD server shutting down.")
+        if self._server_sock is not None:
+            try:
+                self._server_sock.close()
+            except OSError:
+                pass
+            self._server_sock = None
+        with self._clients_lock:
+            clients = list(self._clients)
+            self._clients.clear()
+        for conn in clients:
+            try:
+                conn.close()
+            except OSError:
+                pass
+        if self._accept_thread is not None:
+            self._accept_thread.join(timeout=1.5)
+            self._accept_thread = None
+        if self.socket_path.exists() and not self.socket_path.is_symlink():
+            self.socket_path.unlink(missing_ok=True)
+
+    def broadcast(self, msg_type: str, payload: dict[str, Any]) -> None:
+        try:
+            frame = encode_message(msg_type, payload)
+        except ProtocolError as exc:
+            logger.warning("Dropping oversized broadcast: %s", exc)
+            return
+        with self._clients_lock:
+            clients = list(self._clients)
+        dead: list[socket.socket] = []
+        for conn in clients:
+            try:
+                conn.sendall(frame)
+            except OSError:
+                dead.append(conn)
+        if dead:
+            with self._clients_lock:
+                for conn in dead:
+                    self._clients.discard(conn)
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+
+    def _accept_loop(self) -> None:
+        assert self._server_sock is not None
+        while not self._stop_event.is_set():
+            try:
+                conn, _ = self._server_sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            with self._clients_lock:
+                if len(self._clients) >= MAX_CLIENTS:
+                    conn.close()
+                    continue
+                self._clients.add(conn)
+            threading.Thread(
+                target=self._client_loop,
+                args=(conn,),
+                name="jarvis-hud-client",
+                daemon=True,
+            ).start()
+
+    def _client_loop(self, conn: socket.socket) -> None:
+        conn.settimeout(0.5)
+        buf = bytearray()
+        try:
+            # Push initial snapshot upon connect.
+            conn.sendall(encode_message("state_snapshot", self.service.snapshot()))
+            while not self._stop_event.is_set():
+                try:
+                    chunk = conn.recv(4096)
+                except socket.timeout:
+                    continue
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if len(buf) > MAX_MESSAGE_BYTES and b"\n" not in buf:
+                    conn.sendall(encode_message("error", {"error": "Message too large."}))
+                    break
+                while b"\n" in buf:
+                    line, _, rest = buf.partition(b"\n")
+                    buf = bytearray(rest)
+                    if not line.strip():
+                        continue
+                    try:
+                        msg = parse_client_message(line)
+                        reply = self.service.handle_message(msg)
+                        req_id = msg.get("id")
+                        reply_type = str(reply.pop("type", "ok"))
+                        conn.sendall(encode_message(reply_type, reply, request_id=str(req_id) if req_id is not None else None))
+                    except ProtocolError as exc:
+                        conn.sendall(encode_message("error", {"error": str(exc)}))
+        except OSError:
+            pass
+        finally:
+            with self._clients_lock:
+                self._clients.discard(conn)
+                remaining = len(self._clients)
+            try:
+                conn.close()
+            except OSError:
+                pass
+            if remaining == 0:
+                self.service.deny_all_pending_approvals("Last HUD client disconnected.")

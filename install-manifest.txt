@@ -60,6 +60,19 @@ project-src|src/runtime/desktop_tools.py|Hypruse desktop tool registration (obse
 project-src|src/interfaces/__init__.py|Interface exports
 project-src|src/interfaces/cli.py|Interactive terminal chat CLI
 project-src|src/interfaces/voice_cli.py|Terminal voice mode CLI (push-to-talk, device discovery)
+project-src|src/interfaces/hud_server.py|Owner-only Unix socket IPC server for the Quickshell HUD
+project-src|src/ui/__init__.py|HUD IPC subsystem exports
+project-src|src/ui/protocol.py|Validated 64 KiB NDJSON IPC protocol
+project-src|src/ui/bridge.py|HudBridgeService and 0600 Unix-domain HudSocketServer
+project-src|ui/quickshell/qmldir|QML singleton/component registration
+project-src|ui/quickshell/Theme.qml|Dark glass cyan/blue J.A.R.V.I.S. palette singleton
+project-src|ui/quickshell/JarvisClient.qml|Quickshell Socket/SplitParser IPC client
+project-src|ui/quickshell/JarvisOrb.qml|Animated state-reactive orb (low idle CPU, FX toggle)
+project-src|ui/quickshell/ApprovalCard.qml|Visual approval card (Approve / Deny)
+project-src|ui/quickshell/MemoryPanel.qml|Live Phase F2 SQLite memory viewer/editor
+project-src|ui/quickshell/AuditPanel.qml|Read-only Phase F2 SQLite audit timeline
+project-src|ui/quickshell/shell.qml|Floating orb & full-screen HUD ShellRoot
+project-src|ui/quickshell/launch-hud.fish|User-controlled launcher script (IPC server + Quickshell)
 project-src|src/voice/__init__.py|Modular voice subsystem exports
 project-src|src/voice/models.py|VoiceState, AudioDevice, VoiceConfig, errors, candidate model specs
 project-src|src/voice/devices.py|Read-only PipeWire/PulseAudio device discovery via pactl
@@ -79,6 +92,7 @@ project-src|tests/test_cli_e2e.py|End-to-end CLI tests with MockProvider
 project-src|tests/test_voice.py|Automated tests for src/voice and voice CLI
 project-src|tests/test_cloud_providers_f1.py|Mocked-network tests for Phase F1 presets, retries, backoff, and fallback
 project-src|tests/test_memory_and_audit.py|Tests for Phase F2 persistent memory, SQLite audit, and integration
+project-src|tests/test_hud_ipc.py|Tests for Phase F3 NDJSON protocol, Unix IPC security, and approval broker
 
 # Pre-existing workspace directories (not created in Phase A, preserved)
 preexisting-dir|bin|Pre-existing workspace directory

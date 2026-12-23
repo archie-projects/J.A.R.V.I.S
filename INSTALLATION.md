@@ -101,7 +101,18 @@ Also verified live: `~/Documents/J.A.R.V.I.S/bin/hypruse desktop` succeeded and 
 - Both use Python stdlib `sqlite3` with WAL mode, parameterized SQL, indexes, and zero extra dependencies. Neither requires API keys.
 - `uninstall.fish` preserves `config/` so user memories and audit logs are never deleted unexpectedly.
 
-## 7. Uninstalling
+## 7. Floating Orb & Full-Screen HUD (Phase F3 — Quickshell)
+
+- **UI location:** `~/Documents/J.A.R.V.I.S/ui/quickshell/` (completely separate from `~/.config/quickshell/` and Caelestia).
+- **IPC socket:** `$XDG_RUNTIME_DIR/jarvis-hud.sock` (fallback `config/jarvis-hud.sock`), owner-only mode `0600`, unlinked automatically on shutdown.
+- **Launch manually (does not touch Hyprland or startup files):**
+  ```fish
+  fish ~/Documents/J.A.R.V.I.S/ui/quickshell/launch-hud.fish
+  ```
+- **Optional Hyprland integration (manual, user-controlled):** Add a keybind or `exec-once` line in your own `~/.config/hypr/hyprland.lua` only when you decide to autostart it.
+- **Uninstall:** `ui/quickshell/` is project-owned and removable directly; `uninstall.fish` leaves user data in `config/` and system `quickshell` untouched.
+
+## 8. Uninstalling
 
 See [uninstall.fish](uninstall.fish). Always preview first:
 

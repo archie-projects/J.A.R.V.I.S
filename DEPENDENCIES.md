@@ -17,15 +17,16 @@
 | `PipeWire` tools (`pw-record`, `pw-play`, `pactl`, `wpctl`) | Present | PipeWire `1.6.12` (`/usr/bin/pw-*`, `/usr/bin/pactl`, `/usr/bin/wpctl`) | Audio device discovery, mic capture, interruptible playback |
 | `ALSA` / `ffmpeg` (`arecord`, `aplay`, `ffmpeg`) | Present | `/usr/bin/arecord`, `/usr/bin/aplay`, `/usr/bin/ffmpeg` | Audio utilities available on system |
 | `PyGObject` (`gi`) + GTK 3.0 / 4.0 | Present | System Python (`gi`) | Used by `tests/disposable_gtk_app.py` verification window |
+| `Quickshell` (`quickshell` / `qs`) | Present | `Quickshell 0.3.2` (`/usr/bin/quickshell`, `WlrLayershell`, `Quickshell.Io`) | Native Wayland floating orb & full-screen HUD (isolated from Caelestia) |
 | `git` / `curl` | Present | `/usr/bin/git`, `/usr/bin/curl` | Standard developer utilities |
 
 ## Missing System Dependencies
 
-None for Phases A–E core runtime and PipeWire device discovery (`hypruse doctor` passes all 11 checks, exit code `0`).
+None for Phases A–F3 (`hypruse doctor` passes all 11 checks, exit code `0`; Quickshell `0.3.2` present).
 
-## Phase C–F2 Code Dependencies (`src/brain/`, `src/desktop/`, `src/runtime/`, `src/memory/`, `src/audit/`, `src/voice/`, `src/interfaces/`)
+## Phase C–F3 Code Dependencies (`src/brain/`, `src/desktop/`, `src/runtime/`, `src/memory/`, `src/audit/`, `src/ui/`, `src/voice/`, `src/interfaces/`, `ui/quickshell/`)
 
-**None added.** All Phase C–F2 modules and tests use only the Python standard library (including `sqlite3`) and invoke pre-existing binaries (`bin/hypruse`, `pw-record`, `pw-play`, `pactl`). No global Python packages, speech engines (`faster-whisper`, `whisper.cpp`, `piper`, `kokoro`, `openWakeWord`, `silero-vad`), local LLM runtimes, or models were installed or downloaded.
+**None added.** All Phase C–F3 Python modules and tests use only the Python standard library (`sqlite3`, `socket`, `threading`, etc.). The HUD uses pre-existing system `Quickshell 0.3.2` + QtQuick directly with zero `node`/`npm` or Chromium dependencies. No speech/LLM models were downloaded.
 
 ## Project-Local Dependencies (Isolated in `~/Documents/J.A.R.V.I.S/tools/hypruse`)
 
