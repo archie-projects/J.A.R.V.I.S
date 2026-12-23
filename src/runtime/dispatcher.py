@@ -89,11 +89,12 @@ class ToolDispatcher:
             )
         except Exception as exc:
             elapsed_ms = (time.monotonic() - start) * 1000.0
-            logger.exception("Tool '%s' raised an exception", call.name)
+            safe_err = redact_secrets(f"Tool execution error: {exc}", self._secrets)
+            logger.error("Tool '%s' raised an exception: %s", call.name, safe_err)
             return ToolExecutionResult(
                 ok=False,
                 tool=call.name,
-                error=redact_secrets(f"Tool execution error: {exc}", self._secrets),
+                error=safe_err,
                 duration_ms=elapsed_ms,
             )
         finally:
