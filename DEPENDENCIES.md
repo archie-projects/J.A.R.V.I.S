@@ -14,16 +14,18 @@
 | `fish` | Present | `fish 4.9.3` (`/usr/bin/fish`) | Shell runtime for `uninstall.fish` |
 | `lua` / `luajit` | Present | `/usr/bin/lua`, `/usr/bin/luajit` | Lua interpreters present on system |
 | `imagemagick` (`magick` / `convert`) | Present | `/usr/bin/magick`, `/usr/bin/convert` | Required by `hypruse marks` for numbered control overlays |
+| `PipeWire` tools (`pw-record`, `pw-play`, `pactl`, `wpctl`) | Present | PipeWire `1.6.12` (`/usr/bin/pw-*`, `/usr/bin/pactl`, `/usr/bin/wpctl`) | Audio device discovery, mic capture, interruptible playback |
+| `ALSA` / `ffmpeg` (`arecord`, `aplay`, `ffmpeg`) | Present | `/usr/bin/arecord`, `/usr/bin/aplay`, `/usr/bin/ffmpeg` | Audio utilities available on system |
 | `PyGObject` (`gi`) + GTK 3.0 / 4.0 | Present | System Python (`gi`) | Used by `tests/disposable_gtk_app.py` verification window |
 | `git` / `curl` | Present | `/usr/bin/git`, `/usr/bin/curl` | Standard developer utilities |
 
 ## Missing System Dependencies
 
-None for Phases A–C (`hypruse doctor` passes all 11 checks, exit code `0`).
+None for Phases A–E core runtime and PipeWire device discovery (`hypruse doctor` passes all 11 checks, exit code `0`).
 
-## Phase C–D Code Dependencies (`src/brain/`, `src/desktop/`, `src/runtime/`, `src/interfaces/`)
+## Phase C–E Code Dependencies (`src/brain/`, `src/desktop/`, `src/runtime/`, `src/voice/`, `src/interfaces/`)
 
-**None added.** All Phase C and Phase D modules and automated tests use only the Python standard library and invoke the isolated `~/Documents/J.A.R.V.I.S/bin/hypruse` binary. No global Python packages, local LLM runtimes (Ollama/`llama.cpp`), or models were installed.
+**None added.** All Phase C–E modules and tests use only the Python standard library and invoke pre-existing binaries (`bin/hypruse`, `pw-record`, `pw-play`, `pactl`). No global Python packages, speech engines (`faster-whisper`, `whisper.cpp`, `piper`, `kokoro`, `openWakeWord`, `silero-vad`), local LLM runtimes, or models were installed or downloaded.
 
 ## Project-Local Dependencies (Isolated in `~/Documents/J.A.R.V.I.S/tools/hypruse`)
 

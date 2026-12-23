@@ -135,6 +135,6 @@ Backed by **Hypruse `0.17.0`** isolated in `~/Documents/J.A.R.V.I.S/tools/hyprus
 | **B** | Documentation, manifest, safe project-scoped uninstaller | **Complete** |
 | **C** | Live safe desktop tests, `src/desktop/` policy-gated layer, `ARCHITECTURE.md` | **Complete** |
 | **D** | Core runtime orchestrator, provider-neutral brain, cloud/local adapters, approvals, CLI | **Complete** |
-| **E** | Local voice pipeline (wake word, VAD, STT, local TTS, optional ElevenLabs) | Next |
-| **F** | Floating orb + full-screen HUD (approval cards, live state, Caelestia-aligned visuals) | Planned |
+| **E** | Modular voice subsystem (`src/voice/`), PipeWire I/O, VAD/wake/STT/TTS adapters, voice CLI | **Complete (models pending approval)** |
+| **F** | Floating orb + full-screen HUD (approval cards, live state, Caelestia-aligned visuals) | Next |
 | **G** | Browser research, file/document reader, persistent memory, email integration | Planned |

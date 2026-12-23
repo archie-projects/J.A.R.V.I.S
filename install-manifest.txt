@@ -49,6 +49,16 @@ project-src|src/runtime/approval.py|Interactive terminal approval handler
 project-src|src/runtime/desktop_tools.py|Hypruse desktop tool registration (observe vs action)
 project-src|src/interfaces/__init__.py|Interface exports
 project-src|src/interfaces/cli.py|Interactive terminal chat CLI
+project-src|src/interfaces/voice_cli.py|Terminal voice mode CLI (push-to-talk, device discovery)
+project-src|src/voice/__init__.py|Modular voice subsystem exports
+project-src|src/voice/models.py|VoiceState, AudioDevice, VoiceConfig, errors, candidate model specs
+project-src|src/voice/devices.py|Read-only PipeWire/PulseAudio device discovery via pactl
+project-src|src/voice/audio_io.py|Audio I/O protocols, PipeWire adapters, and mock helpers
+project-src|src/voice/vad.py|Stdlib RMS EnergyVad and optional Silero adapter
+project-src|src/voice/wake_word.py|PushToTalkTrigger, TranscriptWakeWord, optional openWakeWord adapter
+project-src|src/voice/stt.py|MockSttEngine, optional faster-whisper and whisper.cpp adapters
+project-src|src/voice/tts.py|MockTtsEngine, optional Piper, Kokoro, and ElevenLabs adapters
+project-src|src/voice/session.py|VoiceSession loop connected to JarvisOrchestrator
 project-src|src/main.py|Standalone runtime entry point
 project-doc|.env.example|Safe placeholder configuration template
 project-src|tests/disposable_gtk_app.py|Disposable GTK 3 test window for live Hypruse checks
@@ -56,6 +66,7 @@ project-src|tests/test_desktop_layer.py|Unit tests for src/desktop layer
 project-src|tests/test_brain_providers.py|Unit tests for src/brain providers and router
 project-src|tests/test_runtime_and_desktop.py|Unit tests for runtime, desktop tools, and approvals
 project-src|tests/test_cli_e2e.py|End-to-end CLI tests with MockProvider
+project-src|tests/test_voice.py|Automated tests for src/voice and voice CLI
 
 # Pre-existing workspace directories (not created in Phase A, preserved)
 preexisting-dir|bin|Pre-existing workspace directory
