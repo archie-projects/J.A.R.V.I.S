@@ -94,7 +94,14 @@ Also verified live: `~/Documents/J.A.R.V.I.S/bin/hypruse desktop` succeeded and 
 - **Accessibility for Electron/Chromium apps (Spotify, VS Code, Helium):** If you later want `ui`/`click_ui` to work by element name instead of falling back to screenshots/vision, those apps need `--force-renderer-accessibility` plus `hypruse a11y on` and an app restart.
 - **Emergency stop keybind (not configured yet):** When you are ready to modify `~/.config/hypr/hyprland.lua`, consider binding `hypruse stop` to a keyboard shortcut.
 
-## 6. Uninstalling
+## 6. Persistent Memory & Action Audit Databases (Phase F2)
+
+- **Memory database (default):** `~/Documents/J.A.R.V.I.S/config/memory.db` (configurable via `JARVIS_MEMORY_DB_PATH`, git-ignored).
+- **Audit database (default):** `~/Documents/J.A.R.V.I.S/config/audit.db` (configurable via `JARVIS_AUDIT_DB_PATH`, git-ignored).
+- Both use Python stdlib `sqlite3` with WAL mode, parameterized SQL, indexes, and zero extra dependencies. Neither requires API keys.
+- `uninstall.fish` preserves `config/` so user memories and audit logs are never deleted unexpectedly.
+
+## 7. Uninstalling
 
 See [uninstall.fish](uninstall.fish). Always preview first:
 

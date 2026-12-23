@@ -15,6 +15,7 @@ project-cache-contents|cache|Project-local uv download cache (UV_CACHE_DIR); con
 
 # Project documentation and management files (kept on default uninstall)
 project-doc|README.md|Project overview and architecture summary
+project-doc|THIRD_PARTY_NOTICES.md|Third-party attribution notes
 project-doc|ARCHITECTURE.md|Standalone J.A.R.V.I.S runtime architecture and roadmap
 project-doc|INSTALLATION.md|Installation guide, diagnostics, and Hyprland 0.57.2 Lua notes
 project-doc|DEPENDENCIES.md|System, project-local, and planned dependency inventory
@@ -47,6 +48,14 @@ project-src|src/runtime/tools.py|ToolRegistry allow-list and ToolExecutionResult
 project-src|src/runtime/dispatcher.py|Validated, timeout-guarded ToolDispatcher
 project-src|src/runtime/orchestrator.py|JarvisOrchestrator multi-step execution loop
 project-src|src/runtime/approval.py|Interactive terminal approval handler
+project-src|src/runtime/memory_tools.py|Explicit memory_search and memory_save tools
+project-src|src/audit/__init__.py|SQLite audit subsystem exports
+project-src|src/audit/models.py|AuditStatus and AuditEntry models
+project-src|src/audit/redactor.py|Secret detection, Luhn/OTP/env redaction, payload sanitizer
+project-src|src/audit/store.py|Append-only SQLite AuditStore
+project-src|src/memory/__init__.py|SQLite persistent memory exports
+project-src|src/memory/models.py|MemoryCategory, MemoryRecord, MemorySecurityError
+project-src|src/memory/store.py|Explicit SQLite MemoryStore with dedupe and expiration
 project-src|src/runtime/desktop_tools.py|Hypruse desktop tool registration (observe vs action)
 project-src|src/interfaces/__init__.py|Interface exports
 project-src|src/interfaces/cli.py|Interactive terminal chat CLI
@@ -69,6 +78,7 @@ project-src|tests/test_runtime_and_desktop.py|Unit tests for runtime, desktop to
 project-src|tests/test_cli_e2e.py|End-to-end CLI tests with MockProvider
 project-src|tests/test_voice.py|Automated tests for src/voice and voice CLI
 project-src|tests/test_cloud_providers_f1.py|Mocked-network tests for Phase F1 presets, retries, backoff, and fallback
+project-src|tests/test_memory_and_audit.py|Tests for Phase F2 persistent memory, SQLite audit, and integration
 
 # Pre-existing workspace directories (not created in Phase A, preserved)
 preexisting-dir|bin|Pre-existing workspace directory

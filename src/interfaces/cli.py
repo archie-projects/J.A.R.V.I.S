@@ -5,12 +5,15 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Callable, Sequence
 
+from src.audit import AuditStore
 from src.brain import ConversationContext, ModelProvider, list_provider_presets, redact_secrets
 from src.desktop import HypruseClient, PermissionPolicy
+from src.memory import MemorySecurityError, MemoryStore
 from src.runtime import (
     JarvisOrchestrator,
     RuntimeConfig,
@@ -20,6 +23,7 @@ from src.runtime import (
     build_provider,
     make_terminal_approval_handler,
     register_desktop_tools,
+    register_memory_tools,
 )
 
 
@@ -44,19 +48,66 @@ def _configure_logging(debug: bool, secrets: tuple[str, ...] = ()) -> None:
     root.setLevel(level)
 
 
+def _confirm_destructive(
+    prompt: str,
+    *,
+    auto_yes: bool = False,
+    input_fn: Callable[[str], str] = input,
+    output_fn: Callable[[str], None] = print,
+) -> bool:
+    if auto_yes:
+        return True
+    try:
+        reply = input_fn(f"{prompt} [y/N] ")
+    except (EOFError, KeyboardInterrupt):
+        output_fn("Cancelled.")
+        return False
+    if reply.strip().lower() in ("y", "yes"):
+        return True
+    output_fn("Cancelled.")
+    return False
+
+
+def _open_stores(
+    config: RuntimeConfig,
+    *,
+    secrets: tuple[str, ...] = (),
+) -> tuple[MemoryStore | None, AuditStore | None]:
+    memory_store: MemoryStore | None = None
+    audit_store: AuditStore | None = None
+    if config.memory_enabled:
+        try:
+            memory_store = MemoryStore(config.memory_db_path, secrets=secrets)
+        except (sqlite3.Error, OSError) as exc:
+            logging.getLogger(__name__).warning("Memory DB unavailable: %s", exc)
+    if config.audit_enabled:
+        try:
+            audit_store = AuditStore(config.audit_db_path, secrets=secrets)
+        except (sqlite3.Error, OSError) as exc:
+            logging.getLogger(__name__).warning("Audit DB unavailable: %s", exc)
+    return memory_store, audit_store
+
+
 def build_orchestrator(
     config: RuntimeConfig,
     *,
     provider: ModelProvider | None = None,
     register_desktop: bool = True,
     interactive_approval: bool = True,
+    memory_store: MemoryStore | None = None,
+    audit_store: AuditStore | None = None,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], None] = print,
 ) -> JarvisOrchestrator:
-    """Wire together provider, context, registry, policy, and orchestrator."""
+    """Wire together provider, context, registry, policy, memory, audit, and orchestrator."""
     secrets = (config.cloud_api_key,) if config.cloud_api_key else ()
     active_provider = provider or build_provider(config)
     registry = ToolRegistry()
+
+    if memory_store is None and audit_store is None:
+        auto_mem, auto_audit = _open_stores(config, secrets=secrets)
+        memory_store = auto_mem
+        audit_store = auto_audit
 
     if register_desktop:
         approval_handler = (
@@ -64,25 +115,38 @@ def build_orchestrator(
                 input_fn=input_fn,
                 output_fn=output_fn,
                 secrets=secrets,
+                audit_store=audit_store,
             )
             if interactive_approval
-            else always_deny_approval_handler()
+            else always_deny_approval_handler(audit_store=audit_store)
         )
         policy = PermissionPolicy(approval_handler=approval_handler)
         client = HypruseClient(binary=config.hypruse_bin)
         register_desktop_tools(registry, client=client, policy=policy)
+
+    if memory_store is not None:
+        register_memory_tools(
+            registry,
+            memory_store,
+            default_project=config.memory_project,
+        )
 
     context = ConversationContext(max_messages=config.max_history_messages)
     dispatcher = ToolDispatcher(
         registry,
         timeout_seconds=config.tool_timeout_seconds,
         secrets=secrets,
+        audit_store=audit_store,
     )
     return JarvisOrchestrator(
         active_provider,
         registry,
         context=context,
         dispatcher=dispatcher,
+        memory_store=memory_store,
+        memory_project=config.memory_project,
+        memory_max_items=config.memory_max_context_items,
+        memory_max_chars=config.memory_max_context_chars,
         max_tool_steps=config.max_tool_steps,
         tool_timeout_seconds=config.tool_timeout_seconds,
     )
@@ -155,10 +219,108 @@ def run_repl(
             )
 
 
+def _handle_memory_cli(args: argparse.Namespace, config: RuntimeConfig, secrets: tuple[str, ...]) -> int | None:
+    if not (args.memory_list or args.memory_search is not None or args.memory_add is not None or args.memory_delete is not None):
+        return None
+    try:
+        store = MemoryStore(config.memory_db_path, secrets=secrets)
+    except (sqlite3.Error, OSError) as exc:
+        print(f"Memory database error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.memory_add is not None:
+        try:
+            rec = store.add(
+                args.memory_add,
+                category=args.memory_category or "explicit",
+                tags=args.memory_tags or "",
+                project=args.memory_project if args.memory_project is not None else config.memory_project,
+                importance=args.memory_importance or 3,
+                source="cli_explicit",
+            )
+        except (MemorySecurityError, ValueError) as exc:
+            print(f"Memory rejected: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(rec.to_dict(), indent=2))
+        return 0
+
+    if args.memory_delete is not None:
+        rec = store.get(args.memory_delete, include_expired=True)
+        if rec is None:
+            print(f"Memory id={args.memory_delete} not found.", file=sys.stderr)
+            return 1
+        if not _confirm_destructive(f"Delete memory #{rec.id} ({rec.category})?", auto_yes=args.yes):
+            return 0
+        deleted = store.delete(args.memory_delete)
+        print(f"Deleted memory #{args.memory_delete}." if deleted else "Memory not found.")
+        return 0
+
+    if args.memory_search is not None:
+        records = store.search(
+            args.memory_search,
+            category=args.memory_category,
+            project=args.memory_project,
+        )
+    else:
+        records = store.list_memories(
+            category=args.memory_category,
+            project=args.memory_project,
+        )
+    print(json.dumps([r.to_dict() for r in records], indent=2))
+    return 0
+
+
+def _handle_audit_cli(args: argparse.Namespace, config: RuntimeConfig, secrets: tuple[str, ...]) -> int | None:
+    if not (
+        args.audit_recent is not None
+        or args.audit_get is not None
+        or args.audit_export is not None
+        or args.audit_clear
+    ):
+        return None
+    try:
+        store = AuditStore(config.audit_db_path, secrets=secrets)
+    except (sqlite3.Error, OSError) as exc:
+        print(f"Audit database error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.audit_get is not None:
+        entry = store.get(args.audit_get)
+        if entry is None:
+            print(f"Audit entry id={args.audit_get} not found.", file=sys.stderr)
+            return 1
+        print(json.dumps(entry.to_dict(), indent=2))
+        return 0
+
+    if args.audit_export is not None:
+        count = store.export_json(
+            args.audit_export,
+            action=args.audit_action,
+            status=args.audit_status,
+        )
+        print(f"Exported {count} sanitized audit entry(ies) to {args.audit_export}.")
+        return 0
+
+    if args.audit_clear:
+        if not _confirm_destructive("Clear ALL audit log entries?", auto_yes=args.yes):
+            return 0
+        removed = store.clear(confirm=True)
+        print(f"Cleared {removed} audit entry(ies).")
+        return 0
+
+    entries = store.recent(
+        limit=args.audit_recent,
+        action=args.audit_action,
+        status=args.audit_status,
+    )
+    print(json.dumps([e.to_dict() for e in entries], indent=2))
+    return 0
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="jarvis",
-        description="Standalone J.A.R.V.I.S. voice-and-text desktop assistant runtime (Phase D CLI).",
+        description="Standalone J.A.R.V.I.S. voice-and-text desktop assistant runtime.",
     )
     parser.add_argument(
         "--provider",
@@ -179,47 +341,33 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="Override JARVIS_PROVIDER for this run.",
     )
-    parser.add_argument(
-        "--model",
-        default=None,
-        help="Override JARVIS_CLOUD_MODEL for this run.",
-    )
-    parser.add_argument(
-        "--list-providers",
-        action="store_true",
-        help="List built-in cloud provider presets (no secrets) and exit.",
-    )
-    parser.add_argument(
-        "--env-file",
-        default=None,
-        help="Path to optional .env file (defaults to project-root .env if present).",
-    )
-    parser.add_argument(
-        "--debug",
-        action="store_true",
-        default=None,
-        help="Enable debug logging (secrets remain redacted).",
-    )
-    parser.add_argument(
-        "--no-desktop-tools",
-        action="store_true",
-        help="Start without registering Hypruse desktop tools.",
-    )
-    parser.add_argument(
-        "--non-interactive-deny",
-        action="store_true",
-        help="Automatically decline any action that requires approval.",
-    )
-    parser.add_argument(
-        "--show-config",
-        action="store_true",
-        help="Print redacted configuration and exit.",
-    )
-    parser.add_argument(
-        "--once",
-        default=None,
-        help="Process a single user message, print the reply, and exit.",
-    )
+    parser.add_argument("--model", default=None, help="Override JARVIS_CLOUD_MODEL for this run.")
+    parser.add_argument("--list-providers", action="store_true", help="List built-in cloud provider presets and exit.")
+    parser.add_argument("--env-file", default=None, help="Path to optional .env file.")
+    parser.add_argument("--debug", action="store_true", default=None, help="Enable debug logging (secrets redacted).")
+    parser.add_argument("--no-desktop-tools", action="store_true", help="Start without registering Hypruse tools.")
+    parser.add_argument("--non-interactive-deny", action="store_true", help="Automatically decline gated actions.")
+    parser.add_argument("--show-config", action="store_true", help="Print redacted configuration and exit.")
+    parser.add_argument("--once", default=None, help="Process a single user message and exit.")
+    parser.add_argument("--yes", action="store_true", help="Skip confirmation prompt for explicit destructive CLI ops.")
+
+    # Memory CLI
+    parser.add_argument("--memory-list", action="store_true", help="List saved persistent memories.")
+    parser.add_argument("--memory-search", default=None, help="Search saved memories by keyword.")
+    parser.add_argument("--memory-add", default=None, help="Explicitly save a non-sensitive memory.")
+    parser.add_argument("--memory-delete", type=int, default=None, help="Delete a saved memory by id (confirmed).")
+    parser.add_argument("--memory-category", default=None, help="Filter or assign memory category.")
+    parser.add_argument("--memory-tags", default=None, help="Comma-separated tags for --memory-add.")
+    parser.add_argument("--memory-project", default=None, help="Filter or assign memory project.")
+    parser.add_argument("--memory-importance", type=int, default=None, help="Importance (1-5) for --memory-add.")
+
+    # Audit CLI
+    parser.add_argument("--audit-recent", nargs="?", const=20, type=int, default=None, help="Show recent audit entries.")
+    parser.add_argument("--audit-get", type=int, default=None, help="Inspect a single audit entry by id.")
+    parser.add_argument("--audit-export", default=None, help="Export sanitized audit report to JSON file.")
+    parser.add_argument("--audit-clear", action="store_true", help="Clear audit log (requires confirmation).")
+    parser.add_argument("--audit-action", default=None, help="Filter audit entries by action/tool name.")
+    parser.add_argument("--audit-status", default=None, help="Filter audit entries by status.")
     return parser
 
 
@@ -244,6 +392,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.show_config:
         print(json.dumps(config.safe_dict(), indent=2))
         return 0
+
+    mem_rc = _handle_memory_cli(args, config, secrets)
+    if mem_rc is not None:
+        return mem_rc
+
+    audit_rc = _handle_audit_cli(args, config, secrets)
+    if audit_rc is not None:
+        return audit_rc
 
     try:
         orchestrator = build_orchestrator(

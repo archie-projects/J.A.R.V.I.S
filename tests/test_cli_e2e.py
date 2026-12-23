@@ -48,6 +48,11 @@ class TestCliEndToEnd(unittest.TestCase):
         proc = subprocess.run(
             [sys.executable, "-m", "src.main", "--provider", "mock", "--once", "Hello JARVIS."],
             cwd=PROJECT_ROOT,
+            env={
+                "PATH": "/usr/bin:/bin",
+                "JARVIS_MEMORY_ENABLED": "false",
+                "JARVIS_AUDIT_ENABLED": "false",
+            },
             capture_output=True,
             text=True,
             timeout=10,
@@ -121,7 +126,7 @@ class TestCliEndToEnd(unittest.TestCase):
         self.assertIn("Goodbye", transcript)
 
     def test_build_orchestrator_registers_desktop_tools(self) -> None:
-        cfg = RuntimeConfig(provider="mock")
+        cfg = RuntimeConfig(provider="mock", memory_enabled=False, audit_enabled=False)
         orch = build_orchestrator(cfg, register_desktop=True, interactive_approval=False)
         self.assertIn("desktop_observe", orch.registry)
         self.assertIn("desktop_launch", orch.registry)

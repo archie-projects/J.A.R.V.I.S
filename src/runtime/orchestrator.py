@@ -1,11 +1,13 @@
-"""Main J.A.R.V.I.S. orchestrator loop connecting brain, context, and tools."""
+"""Main J.A.R.V.I.S. orchestrator loop connecting brain, memory, context, and tools."""
 
 from __future__ import annotations
 
 import logging
+import sqlite3
 from dataclasses import dataclass, field
 
-from src.brain import ConversationContext, ModelProvider, ProviderError
+from src.brain import ConversationContext, Message, ModelProvider, ProviderError, Role
+from src.memory import MemoryStore
 
 from .dispatcher import ToolDispatcher
 from .tools import ToolExecutionResult, ToolRegistry
@@ -27,7 +29,7 @@ class TurnResult:
 
 
 class JarvisOrchestrator:
-    """Coordinates conversation context, AI provider turns, and tool execution."""
+    """Coordinates conversation context, bounded memory recall, AI turns, and tools."""
 
     def __init__(
         self,
@@ -36,6 +38,10 @@ class JarvisOrchestrator:
         *,
         context: ConversationContext | None = None,
         dispatcher: ToolDispatcher | None = None,
+        memory_store: MemoryStore | None = None,
+        memory_project: str | None = None,
+        memory_max_items: int = 5,
+        memory_max_chars: int = 800,
         max_tool_steps: int = 8,
         tool_timeout_seconds: float = 25.0,
     ) -> None:
@@ -46,7 +52,32 @@ class JarvisOrchestrator:
             self.registry,
             timeout_seconds=tool_timeout_seconds,
         )
+        self.memory_store = memory_store
+        self.memory_project = memory_project
+        self.memory_max_items = max(0, int(memory_max_items))
+        self.memory_max_chars = max(0, int(memory_max_chars))
         self.max_tool_steps = max(1, int(max_tool_steps))
+
+    def _build_messages_with_memory(self, query: str) -> list[Message]:
+        """Inject bounded relevant memories transiently without polluting history."""
+        msgs = self.context.messages()
+        if self.memory_store is None or self.memory_max_items <= 0:
+            return msgs
+        try:
+            block = self.memory_store.format_for_context(
+                query,
+                project=self.memory_project,
+                max_items=self.memory_max_items,
+                max_chars=self.memory_max_chars,
+            )
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            logger.warning("Memory retrieval failed (continuing without memory): %s", exc)
+            return msgs
+        if not block:
+            return msgs
+        insert_at = 1 if msgs and msgs[0].role == Role.SYSTEM else 0
+        msgs.insert(insert_at, Message(role=Role.SYSTEM, content=block))
+        return msgs
 
     def handle_user_message(self, text: str) -> TurnResult:
         """Process a single user utterance through optional multi-step tool calls."""
@@ -69,7 +100,7 @@ class JarvisOrchestrator:
         for step in range(1, self.max_tool_steps + 1):
             try:
                 response = self.provider.generate(
-                    self.context.messages(),
+                    self._build_messages_with_memory(user_text),
                     tools=tool_specs if tool_specs else None,
                 )
             except ProviderError as exc:

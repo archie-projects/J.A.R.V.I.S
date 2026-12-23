@@ -22,6 +22,8 @@ from src.brain import (
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ENV_FILE = PROJECT_ROOT / ".env"
 DEFAULT_HYPRUSE_BIN = PROJECT_ROOT / "bin" / "hypruse"
+DEFAULT_MEMORY_DB_PATH = PROJECT_ROOT / "config" / "memory.db"
+DEFAULT_AUDIT_DB_PATH = PROJECT_ROOT / "config" / "audit.db"
 
 
 def _parse_bool(value: str | None, default: bool = False) -> bool:
@@ -92,6 +94,13 @@ class RuntimeConfig:
     max_history_messages: int = 40
     debug: bool = False
     hypruse_bin: Path = DEFAULT_HYPRUSE_BIN
+    memory_enabled: bool = True
+    memory_db_path: Path = DEFAULT_MEMORY_DB_PATH
+    memory_max_context_items: int = 5
+    memory_max_context_chars: int = 800
+    memory_project: str = "J.A.R.V.I.S."
+    audit_enabled: bool = True
+    audit_db_path: Path = DEFAULT_AUDIT_DB_PATH
 
     @classmethod
     def from_env(
@@ -139,6 +148,8 @@ class RuntimeConfig:
 
         hypruse_raw = merged.get("JARVIS_HYPRUSE_BIN", "").strip()
         hypruse_bin = Path(hypruse_raw) if hypruse_raw else DEFAULT_HYPRUSE_BIN
+        mem_db_raw = merged.get("JARVIS_MEMORY_DB_PATH", "").strip()
+        audit_db_raw = merged.get("JARVIS_AUDIT_DB_PATH", "").strip()
 
         return cls(
             provider=provider,
@@ -161,6 +172,13 @@ class RuntimeConfig:
             if debug_override is None
             else debug_override,
             hypruse_bin=hypruse_bin,
+            memory_enabled=_parse_bool(merged.get("JARVIS_MEMORY_ENABLED"), default=True),
+            memory_db_path=Path(mem_db_raw) if mem_db_raw else DEFAULT_MEMORY_DB_PATH,
+            memory_max_context_items=_parse_int(merged.get("JARVIS_MEMORY_MAX_CONTEXT_ITEMS"), 5, minimum=1),
+            memory_max_context_chars=_parse_int(merged.get("JARVIS_MEMORY_MAX_CONTEXT_CHARS"), 800, minimum=100),
+            memory_project=(merged.get("JARVIS_MEMORY_PROJECT") or "J.A.R.V.I.S.").strip(),
+            audit_enabled=_parse_bool(merged.get("JARVIS_AUDIT_ENABLED"), default=True),
+            audit_db_path=Path(audit_db_raw) if audit_db_raw else DEFAULT_AUDIT_DB_PATH,
         )
 
     def safe_dict(self) -> dict[str, Any]:
@@ -184,6 +202,13 @@ class RuntimeConfig:
             "max_history_messages": self.max_history_messages,
             "debug": self.debug,
             "hypruse_bin": str(self.hypruse_bin),
+            "memory_enabled": self.memory_enabled,
+            "memory_db_path": str(self.memory_db_path),
+            "memory_max_context_items": self.memory_max_context_items,
+            "memory_max_context_chars": self.memory_max_context_chars,
+            "memory_project": self.memory_project,
+            "audit_enabled": self.audit_enabled,
+            "audit_db_path": str(self.audit_db_path),
         }
 
 

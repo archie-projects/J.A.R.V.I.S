@@ -137,5 +137,6 @@ Backed by **Hypruse `0.17.0`** isolated in `~/Documents/J.A.R.V.I.S/tools/hyprus
 | **D** | Core runtime orchestrator, provider-neutral brain, cloud/local adapters, approvals, CLI | **Complete** |
 | **E** | Modular voice subsystem (`src/voice/`), PipeWire I/O, VAD/wake/STT/TTS adapters, voice CLI | **Complete (models pending approval)** |
 | **F1** | Reliable cloud providers (NVIDIA Nemotron & OpenRouter presets, retries, backoff, fallback) | **Complete** |
-| **F2** | Floating orb + full-screen HUD (approval cards, live state, Caelestia-aligned visuals) | Next |
-| **G** | Browser research, file/document reader, persistent memory, email integration | Planned |
+| **F2** | Persistent memory (`src/memory/`) + SQLite append-only action audit (`src/audit/`) | **Complete** |
+| **Next** | Floating orb + full-screen HUD (approval cards, live state, Caelestia-aligned visuals) | Planned |
+| **Later** | Browser automation, file/document reader, email integration, voice model setup | Planned |

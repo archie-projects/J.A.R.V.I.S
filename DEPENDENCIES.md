@@ -23,9 +23,9 @@
 
 None for Phases A–E core runtime and PipeWire device discovery (`hypruse doctor` passes all 11 checks, exit code `0`).
 
-## Phase C–E Code Dependencies (`src/brain/`, `src/desktop/`, `src/runtime/`, `src/voice/`, `src/interfaces/`)
+## Phase C–F2 Code Dependencies (`src/brain/`, `src/desktop/`, `src/runtime/`, `src/memory/`, `src/audit/`, `src/voice/`, `src/interfaces/`)
 
-**None added.** All Phase C–E modules and tests use only the Python standard library and invoke pre-existing binaries (`bin/hypruse`, `pw-record`, `pw-play`, `pactl`). No global Python packages, speech engines (`faster-whisper`, `whisper.cpp`, `piper`, `kokoro`, `openWakeWord`, `silero-vad`), local LLM runtimes, or models were installed or downloaded.
+**None added.** All Phase C–F2 modules and tests use only the Python standard library (including `sqlite3`) and invoke pre-existing binaries (`bin/hypruse`, `pw-record`, `pw-play`, `pactl`). No global Python packages, speech engines (`faster-whisper`, `whisper.cpp`, `piper`, `kokoro`, `openWakeWord`, `silero-vad`), local LLM runtimes, or models were installed or downloaded.
 
 ## Project-Local Dependencies (Isolated in `~/Documents/J.A.R.V.I.S/tools/hypruse`)
 
