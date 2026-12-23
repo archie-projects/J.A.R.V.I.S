@@ -1,11 +1,14 @@
 """J.A.R.V.I.S. core runtime configuration, tool registry, dispatcher, and orchestrator."""
 
+from .approval import APPROVAL_PROMPT, always_deny_approval_handler, make_terminal_approval_handler
 from .config import RuntimeConfig, build_provider, load_dotenv
+from .desktop_tools import register_desktop_tools
 from .dispatcher import ToolDispatcher
 from .orchestrator import JarvisOrchestrator, TurnResult
 from .tools import RegisteredTool, ToolExecutionResult, ToolRegistry
 
 __all__ = [
+    "APPROVAL_PROMPT",
     "JarvisOrchestrator",
     "RegisteredTool",
     "RuntimeConfig",
@@ -13,6 +16,9 @@ __all__ = [
     "ToolExecutionResult",
     "ToolRegistry",
     "TurnResult",
+    "always_deny_approval_handler",
     "build_provider",
     "load_dotenv",
+    "make_terminal_approval_handler",
+    "register_desktop_tools",
 ]
