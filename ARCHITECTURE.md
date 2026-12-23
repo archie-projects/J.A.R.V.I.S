@@ -134,7 +134,7 @@ Backed by **Hypruse `0.17.0`** isolated in `~/Documents/J.A.R.V.I.S/tools/hyprus
 | **A** | Native desktop control (`hypruse 0.17.0`, `grim`, `wtype`, Hyprland `0.57.2` Lua check) | **Complete** |
 | **B** | Documentation, manifest, safe project-scoped uninstaller | **Complete** |
 | **C** | Live safe desktop tests, `src/desktop/` policy-gated layer, `ARCHITECTURE.md` | **Complete** |
-| **D** | Core runtime orchestrator + cloud-first LLM router + local fallback + CLI/text loop | Next |
-| **E** | Local voice pipeline (wake word, VAD, STT, local TTS, optional ElevenLabs) | Planned |
+| **D** | Core runtime orchestrator, provider-neutral brain, cloud/local adapters, approvals, CLI | **Complete** |
+| **E** | Local voice pipeline (wake word, VAD, STT, local TTS, optional ElevenLabs) | Next |
 | **F** | Floating orb + full-screen HUD (approval cards, live state, Caelestia-aligned visuals) | Planned |
 | **G** | Browser research, file/document reader, persistent memory, email integration | Planned |

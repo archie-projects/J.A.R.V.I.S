@@ -21,9 +21,9 @@
 
 None for Phases A–C (`hypruse doctor` passes all 11 checks, exit code `0`).
 
-## Phase C Code Dependencies (`src/desktop/`)
+## Phase C–D Code Dependencies (`src/brain/`, `src/desktop/`, `src/runtime/`, `src/interfaces/`)
 
-**None added.** `src/desktop/` and `tests/test_desktop_layer.py` use only the Python standard library and invoke the isolated `~/Documents/J.A.R.V.I.S/bin/hypruse` binary.
+**None added.** All Phase C and Phase D modules and automated tests use only the Python standard library and invoke the isolated `~/Documents/J.A.R.V.I.S/bin/hypruse` binary. No global Python packages, local LLM runtimes (Ollama/`llama.cpp`), or models were installed.
 
 ## Project-Local Dependencies (Isolated in `~/Documents/J.A.R.V.I.S/tools/hypruse`)
 

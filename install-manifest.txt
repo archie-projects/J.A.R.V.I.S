@@ -30,8 +30,32 @@ project-src|src/desktop/observer.py|Strictly read-only desktop observation API
 project-src|src/desktop/actions.py|Policy-gated desktop action API
 project-src|src/desktop/mcp_config.py|Hypruse native MCP stdio server descriptor and probe
 project-src|src/desktop/README.md|Desktop-control package documentation
+project-src|src/brain/__init__.py|Provider-independent AI core exports
+project-src|src/brain/models.py|Common message, tool call, response, and error models
+project-src|src/brain/provider.py|ModelProvider Protocol interface
+project-src|src/brain/context.py|Bounded ConversationContext preserving system prompt
+project-src|src/brain/mock_provider.py|Deterministic offline MockProvider
+project-src|src/brain/http_utils.py|Stdlib JSON HTTP client and secret redaction
+project-src|src/brain/openai_compat.py|OpenAI-compatible cloud HTTP adapter
+project-src|src/brain/anthropic_provider.py|Anthropic Messages API HTTP adapter
+project-src|src/brain/local_provider.py|Ollama and llama.cpp-compatible local HTTP adapter
+project-src|src/brain/router.py|Cloud-first ProviderRouter with local fallback
+project-src|src/runtime/__init__.py|Core runtime exports
+project-src|src/runtime/config.py|Environment and .env RuntimeConfig loader
+project-src|src/runtime/tools.py|ToolRegistry allow-list and ToolExecutionResult
+project-src|src/runtime/dispatcher.py|Validated, timeout-guarded ToolDispatcher
+project-src|src/runtime/orchestrator.py|JarvisOrchestrator multi-step execution loop
+project-src|src/runtime/approval.py|Interactive terminal approval handler
+project-src|src/runtime/desktop_tools.py|Hypruse desktop tool registration (observe vs action)
+project-src|src/interfaces/__init__.py|Interface exports
+project-src|src/interfaces/cli.py|Interactive terminal chat CLI
+project-src|src/main.py|Standalone runtime entry point
+project-doc|.env.example|Safe placeholder configuration template
 project-src|tests/disposable_gtk_app.py|Disposable GTK 3 test window for live Hypruse checks
 project-src|tests/test_desktop_layer.py|Unit tests for src/desktop layer
+project-src|tests/test_brain_providers.py|Unit tests for src/brain providers and router
+project-src|tests/test_runtime_and_desktop.py|Unit tests for runtime, desktop tools, and approvals
+project-src|tests/test_cli_e2e.py|End-to-end CLI tests with MockProvider
 
 # Pre-existing workspace directories (not created in Phase A, preserved)
 preexisting-dir|bin|Pre-existing workspace directory
