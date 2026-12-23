@@ -67,20 +67,21 @@ Useful options:
 
 ```fish
 python3 -m src.main --show-config
+python3 -m src.main --list-providers
 python3 -m src.main --provider mock --once "Show me my open windows."
 python3 -m src.main --debug
 ```
 
-To configure a cloud provider (OpenAI, OpenRouter, Gemini OpenAI-compat, Anthropic), a local Ollama / `llama.cpp` server, or optional voice engines/ElevenLabs, copy `.env.example` to `.env` (git-ignored) and set the relevant values.
+To configure a cloud provider (**NVIDIA Nemotron**, **OpenRouter**, OpenAI, Gemini OpenAI-compat, Anthropic), a local Ollama / `llama.cpp` fallback, or optional voice engines (local Piper / optional ElevenLabs), copy `.env.example` to `.env` (git-ignored) and set the relevant values. Cloud HTTP requests automatically apply timeouts, bounded retries, exponential backoff, and `Retry-After` handling on `429`/`5xx`/network errors, then fall back to the local model when enabled.
 
-## Current Status (Phase E Complete — Architecture & Adapters Ready)
+## Current Status (Phase F1 Complete — Reliable Cloud Providers)
 
-- **Installed:** `hypruse 0.17.0` (isolated via `uv` into `tools/hypruse`, executable symlinked at `bin/hypruse`, cache in `cache/`). System package `wtype 0.4-2.2` installed separately by the user. Zero extra third-party dependencies or speech models were downloaded in Phases C–E (Python stdlib + pre-existing PipeWire tools only).
+- **Installed:** `hypruse 0.17.0` (isolated via `uv` into `tools/hypruse`, executable symlinked at `bin/hypruse`, cache in `cache/`). System package `wtype 0.4-2.2` installed separately by the user. Zero extra third-party dependencies or speech/LLM models were downloaded in Phases C–F1 (Python stdlib + pre-existing PipeWire tools only).
+- **Cloud Providers (Phase F1):** Built-in presets for `nvidia` (`nemotron`), `openrouter`, `openai`, `gemini_compat` (`gemini`), and `anthropic` (`claude`) with configurable model overrides, retry/backoff (`JARVIS_MAX_RETRIES`, `JARVIS_RETRY_BASE_DELAY`, `JARVIS_RETRY_MAX_DELAY`), `Retry-After` support, secret redaction (`nvapi-*`, `sk-or-*`, `Bearer`, `xi-api-key`), and cloud-first routing with local Ollama/`llama.cpp` fallback.
 - **Verified Working:**
   - `hypruse doctor` passed all 11 checks (`EXIT=0`).
-  - Live standalone CLI observation smoke test: `python3 -m src.main --provider mock --once "Show me my open windows."`
-  - Live PipeWire audio device discovery: `python3 -m src.interfaces.voice_cli --list-devices`
-  - Automated suite (`python3 -m unittest discover -s tests -v`): **59/59 passed**.
+  - Live standalone CLI observation smoke test & PipeWire audio device discovery.
+  - Full automated suite (`python3 -m unittest discover -s tests -v`): **70/70 passed** (mocked network tests for cloud providers/retries).
 - **Voice Subsystem:** Modular `src/voice/` reusing Phase D `JarvisOrchestrator`, with PipeWire I/O (`pw-record`/`pw-play`), stdlib RMS VAD, push-to-talk fallback, wake-word adapters, local STT/TTS adapters (`faster-whisper`, `whisper.cpp`, `piper`, `kokoro`), optional `ElevenLabsTtsAdapter`, barge-in interruption, and clean shutdown. Real mic/STT/TTS hardware capture awaits approval to install optional engines and download models.
 - **Architecture:** See [ARCHITECTURE.md](ARCHITECTURE.md) for the standalone J.A.R.V.I.S runtime design (separate from Antigravity, the development agent).
 - **Not Modified:** No Hyprland config files, Caelestia config, Fish config, shell PATH, or startup entries have been modified.

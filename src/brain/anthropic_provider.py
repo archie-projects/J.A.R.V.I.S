@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Sequence
 
-from .http_utils import post_json
+from .http_utils import RetryConfig, post_json
 from .models import Message, ModelResponse, ProviderError, Role, ToolCall, ToolSpec
 
 
@@ -21,6 +21,7 @@ class AnthropicProvider:
         max_tokens: int = 1024,
         timeout: float = 60.0,
         name: str = "anthropic",
+        retry: RetryConfig | None = None,
     ) -> None:
         self.name = name
         self.model = model
@@ -29,6 +30,7 @@ class AnthropicProvider:
         self.max_tokens = max_tokens
         self.timeout = timeout
         self._api_key = api_key
+        self.retry = retry
 
     def generate(
         self,
@@ -107,6 +109,7 @@ class AnthropicProvider:
             timeout=self.timeout,
             provider=self.name,
             secrets=(self._api_key,),
+            retry=self.retry,
         )
         return self._parse_response(raw)
 

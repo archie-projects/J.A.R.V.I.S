@@ -136,5 +136,6 @@ Backed by **Hypruse `0.17.0`** isolated in `~/Documents/J.A.R.V.I.S/tools/hyprus
 | **C** | Live safe desktop tests, `src/desktop/` policy-gated layer, `ARCHITECTURE.md` | **Complete** |
 | **D** | Core runtime orchestrator, provider-neutral brain, cloud/local adapters, approvals, CLI | **Complete** |
 | **E** | Modular voice subsystem (`src/voice/`), PipeWire I/O, VAD/wake/STT/TTS adapters, voice CLI | **Complete (models pending approval)** |
-| **F** | Floating orb + full-screen HUD (approval cards, live state, Caelestia-aligned visuals) | Next |
+| **F1** | Reliable cloud providers (NVIDIA Nemotron & OpenRouter presets, retries, backoff, fallback) | **Complete** |
+| **F2** | Floating orb + full-screen HUD (approval cards, live state, Caelestia-aligned visuals) | Next |
 | **G** | Browser research, file/document reader, persistent memory, email integration | Planned |

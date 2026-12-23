@@ -37,6 +37,7 @@ project-src|src/brain/context.py|Bounded ConversationContext preserving system p
 project-src|src/brain/mock_provider.py|Deterministic offline MockProvider
 project-src|src/brain/http_utils.py|Stdlib JSON HTTP client and secret redaction
 project-src|src/brain/openai_compat.py|OpenAI-compatible cloud HTTP adapter
+project-src|src/brain/presets.py|Built-in cloud provider presets (NVIDIA Nemotron, OpenRouter, etc.)
 project-src|src/brain/anthropic_provider.py|Anthropic Messages API HTTP adapter
 project-src|src/brain/local_provider.py|Ollama and llama.cpp-compatible local HTTP adapter
 project-src|src/brain/router.py|Cloud-first ProviderRouter with local fallback
@@ -67,6 +68,7 @@ project-src|tests/test_brain_providers.py|Unit tests for src/brain providers and
 project-src|tests/test_runtime_and_desktop.py|Unit tests for runtime, desktop tools, and approvals
 project-src|tests/test_cli_e2e.py|End-to-end CLI tests with MockProvider
 project-src|tests/test_voice.py|Automated tests for src/voice and voice CLI
+project-src|tests/test_cloud_providers_f1.py|Mocked-network tests for Phase F1 presets, retries, backoff, and fallback
 
 # Pre-existing workspace directories (not created in Phase A, preserved)
 preexisting-dir|bin|Pre-existing workspace directory

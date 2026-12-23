@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from typing import Any, Literal, Sequence
 
-from .http_utils import post_json
+from .http_utils import RetryConfig, post_json
 from .models import Message, ModelResponse, Role, ToolCall, ToolSpec
 from .openai_compat import OpenAICompatibleProvider
 
@@ -27,12 +27,14 @@ class LocalHttpProvider:
         style: LocalStyle = "ollama",
         timeout: float = 60.0,
         name: str | None = None,
+        retry: RetryConfig | None = None,
     ) -> None:
         self.style: LocalStyle = style
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
         self.name = name or (f"local_{style}")
+        self.retry = retry
         self._openai_delegate = OpenAICompatibleProvider(
             base_url=self.base_url if self.base_url.endswith("/v1") else f"{self.base_url}/v1",
             model=self.model,
@@ -40,6 +42,7 @@ class LocalHttpProvider:
             name=self.name,
             timeout=self.timeout,
             require_api_key=False,
+            retry=retry,
         )
 
     def generate(
@@ -99,6 +102,7 @@ class LocalHttpProvider:
             payload,
             timeout=self.timeout,
             provider=self.name,
+            retry=self.retry,
         )
         msg_obj = raw.get("message") or {}
         content = str(msg_obj.get("content") or "")

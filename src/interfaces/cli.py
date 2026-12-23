@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Sequence
 
-from src.brain import ConversationContext, ModelProvider, redact_secrets
+from src.brain import ConversationContext, ModelProvider, list_provider_presets, redact_secrets
 from src.desktop import HypruseClient, PermissionPolicy
 from src.runtime import (
     JarvisOrchestrator,
@@ -162,9 +162,32 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--provider",
-        choices=("mock", "openai_compat", "openrouter", "gemini_compat", "anthropic", "ollama", "llamacpp"),
+        choices=(
+            "mock",
+            "nvidia",
+            "nemotron",
+            "openrouter",
+            "openai",
+            "openai_compat",
+            "gemini_compat",
+            "gemini",
+            "anthropic",
+            "claude",
+            "ollama",
+            "llamacpp",
+        ),
         default=None,
         help="Override JARVIS_PROVIDER for this run.",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Override JARVIS_CLOUD_MODEL for this run.",
+    )
+    parser.add_argument(
+        "--list-providers",
+        action="store_true",
+        help="List built-in cloud provider presets (no secrets) and exit.",
     )
     parser.add_argument(
         "--env-file",
@@ -204,10 +227,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 
+    if args.list_providers:
+        print(json.dumps(list_provider_presets(), indent=2))
+        return 0
+
     env_file = Path(args.env_file) if args.env_file else None
     config = RuntimeConfig.from_env(
         env_file=env_file if env_file is not None else Path(__file__).resolve().parents[2] / ".env",
         provider_override=args.provider,
+        model_override=args.model,
         debug_override=args.debug,
     )
     secrets = (config.cloud_api_key,) if config.cloud_api_key else ()

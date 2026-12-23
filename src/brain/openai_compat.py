@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any, Mapping, Sequence
 
-from .http_utils import post_json
+from .http_utils import RetryConfig, post_json
 from .models import Message, ModelResponse, ProviderError, Role, ToolCall, ToolSpec
 
 
@@ -69,6 +69,7 @@ class OpenAICompatibleProvider:
         timeout: float = 60.0,
         require_api_key: bool = True,
         extra_headers: Mapping[str, str] | None = None,
+        retry: RetryConfig | None = None,
     ) -> None:
         self.name = name
         self.model = model
@@ -77,6 +78,7 @@ class OpenAICompatibleProvider:
         self.timeout = timeout
         self.require_api_key = require_api_key
         self._extra_headers = dict(extra_headers) if extra_headers else {}
+        self.retry = retry
 
     def generate(
         self,
@@ -120,6 +122,7 @@ class OpenAICompatibleProvider:
             timeout=self.timeout,
             provider=self.name,
             secrets=(self._api_key,) if self._api_key else (),
+            retry=self.retry,
         )
         return self._parse_response(raw)
 

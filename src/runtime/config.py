@@ -1,4 +1,4 @@
-"""Environment-based runtime configuration with safe `.env` loading."""
+"""Environment-based runtime configuration with safe `.env` loading and presets."""
 
 from __future__ import annotations
 
@@ -14,6 +14,9 @@ from src.brain import (
     ModelProvider,
     OpenAICompatibleProvider,
     ProviderRouter,
+    RetryConfig,
+    get_provider_preset,
+    resolve_provider_name,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -36,7 +39,7 @@ def _parse_int(value: str | None, default: int, *, minimum: int = 1) -> int:
         return default
 
 
-def _parse_float(value: str | None, default: float, *, minimum: float = 0.5) -> float:
+def _parse_float(value: str | None, default: float, *, minimum: float = 0.0) -> float:
     if value is None or not value.strip():
         return default
     try:
@@ -75,10 +78,14 @@ class RuntimeConfig:
     cloud_base_url: str = ""
     cloud_model: str = ""
     cloud_api_key: str = ""
+    cloud_api_key_env: str = ""
     local_enabled: bool = False
     local_style: str = "ollama"  # "ollama" or "openai"
     local_base_url: str = "http://127.0.0.1:11434"
     local_model: str = ""
+    max_retries: int = 3
+    retry_base_delay: float = 0.5
+    retry_max_delay: float = 16.0
     max_tool_steps: int = 8
     tool_timeout_seconds: float = 25.0
     request_timeout_seconds: float = 60.0
@@ -93,6 +100,7 @@ class RuntimeConfig:
         *,
         env_file: str | Path | None = DEFAULT_ENV_FILE,
         provider_override: str | None = None,
+        model_override: str | None = None,
         debug_override: bool | None = None,
     ) -> "RuntimeConfig":
         merged: dict[str, str] = {}
@@ -102,7 +110,29 @@ class RuntimeConfig:
         for k, v in source.items():
             merged[k] = v
 
-        provider = (provider_override or merged.get("JARVIS_PROVIDER") or "mock").strip().lower()
+        provider = resolve_provider_name(
+            provider_override or merged.get("JARVIS_PROVIDER") or "mock"
+        )
+        preset = get_provider_preset(provider)
+
+        cloud_base_url = merged.get("JARVIS_CLOUD_BASE_URL", "").strip()
+        if not cloud_base_url and preset is not None:
+            cloud_base_url = preset.base_url
+
+        cloud_model = (model_override or merged.get("JARVIS_CLOUD_MODEL") or "").strip()
+        if not cloud_model and preset is not None:
+            cloud_model = preset.default_model
+
+        cloud_api_key = merged.get("JARVIS_CLOUD_API_KEY", "").strip()
+        cloud_api_key_env = "JARVIS_CLOUD_API_KEY" if cloud_api_key else ""
+        if not cloud_api_key and preset is not None:
+            preset_key = merged.get(preset.api_key_env, "").strip()
+            if preset_key:
+                cloud_api_key = preset_key
+                cloud_api_key_env = preset.api_key_env
+            else:
+                cloud_api_key_env = preset.api_key_env
+
         local_style = (merged.get("JARVIS_LOCAL_STYLE") or "ollama").strip().lower()
         if local_style not in ("ollama", "openai"):
             local_style = "ollama"
@@ -112,13 +142,17 @@ class RuntimeConfig:
 
         return cls(
             provider=provider,
-            cloud_base_url=merged.get("JARVIS_CLOUD_BASE_URL", "").strip(),
-            cloud_model=merged.get("JARVIS_CLOUD_MODEL", "").strip(),
-            cloud_api_key=merged.get("JARVIS_CLOUD_API_KEY", "").strip(),
+            cloud_base_url=cloud_base_url,
+            cloud_model=cloud_model,
+            cloud_api_key=cloud_api_key,
+            cloud_api_key_env=cloud_api_key_env,
             local_enabled=_parse_bool(merged.get("JARVIS_LOCAL_ENABLED"), default=False),
             local_style=local_style,
             local_base_url=(merged.get("JARVIS_LOCAL_BASE_URL") or "http://127.0.0.1:11434").strip(),
             local_model=merged.get("JARVIS_LOCAL_MODEL", "").strip(),
+            max_retries=_parse_int(merged.get("JARVIS_MAX_RETRIES"), 3, minimum=0),
+            retry_base_delay=_parse_float(merged.get("JARVIS_RETRY_BASE_DELAY"), 0.5, minimum=0.0),
+            retry_max_delay=_parse_float(merged.get("JARVIS_RETRY_MAX_DELAY"), 16.0, minimum=0.0),
             max_tool_steps=_parse_int(merged.get("JARVIS_MAX_TOOL_STEPS"), 8, minimum=1),
             tool_timeout_seconds=_parse_float(merged.get("JARVIS_TOOL_TIMEOUT_SECONDS"), 25.0, minimum=0.5),
             request_timeout_seconds=_parse_float(merged.get("JARVIS_REQUEST_TIMEOUT_SECONDS"), 60.0, minimum=1.0),
@@ -136,10 +170,14 @@ class RuntimeConfig:
             "cloud_base_url": self.cloud_base_url or "<unset>",
             "cloud_model": self.cloud_model or "<unset>",
             "cloud_api_key": "<set>" if self.cloud_api_key else "<unset>",
+            "cloud_api_key_env": self.cloud_api_key_env or "<unset>",
             "local_enabled": self.local_enabled,
             "local_style": self.local_style,
             "local_base_url": self.local_base_url,
             "local_model": self.local_model or "<unset>",
+            "max_retries": self.max_retries,
+            "retry_base_delay": self.retry_base_delay,
+            "retry_max_delay": self.retry_max_delay,
             "max_tool_steps": self.max_tool_steps,
             "tool_timeout_seconds": self.tool_timeout_seconds,
             "request_timeout_seconds": self.request_timeout_seconds,
@@ -150,10 +188,17 @@ class RuntimeConfig:
 
 
 def build_provider(config: RuntimeConfig) -> ModelProvider:
-    """Construct the configured AI provider (with optional local fallback)."""
-    name = config.provider.lower()
+    """Construct the configured AI provider (with retries and optional local fallback)."""
+    name = resolve_provider_name(config.provider)
     if name == "mock":
         return MockProvider()
+
+    cloud_retry = RetryConfig(
+        max_retries=config.max_retries,
+        base_delay=config.retry_base_delay,
+        max_delay=config.retry_max_delay,
+    )
+    local_retry = RetryConfig(max_retries=1, base_delay=0.25, max_delay=1.0)
 
     local_fallback: ModelProvider | None = None
     if config.local_enabled and config.local_model:
@@ -162,6 +207,7 @@ def build_provider(config: RuntimeConfig) -> ModelProvider:
             model=config.local_model,
             style="openai" if config.local_style == "openai" else "ollama",
             timeout=config.request_timeout_seconds,
+            retry=local_retry,
         )
 
     if name in ("ollama", "local_ollama"):
@@ -170,6 +216,7 @@ def build_provider(config: RuntimeConfig) -> ModelProvider:
             model=config.local_model or "local-model",
             style="ollama",
             timeout=config.request_timeout_seconds,
+            retry=local_retry,
         )
 
     if name in ("llamacpp", "local_openai"):
@@ -178,29 +225,34 @@ def build_provider(config: RuntimeConfig) -> ModelProvider:
             model=config.local_model or "local-model",
             style="openai",
             timeout=config.request_timeout_seconds,
+            retry=local_retry,
         )
 
-    if name in ("openai", "openai_compat", "openrouter", "gemini_compat"):
-        primary: ModelProvider = OpenAICompatibleProvider(
-            base_url=config.cloud_base_url,
-            model=config.cloud_model,
+    preset = get_provider_preset(name)
+    if name == "anthropic" or (preset is not None and preset.protocol == "anthropic"):
+        primary: ModelProvider = AnthropicProvider(
+            base_url=config.cloud_base_url or (preset.base_url if preset else "https://api.anthropic.com"),
+            model=config.cloud_model or (preset.default_model if preset else ""),
             api_key=config.cloud_api_key,
-            name=name,
             timeout=config.request_timeout_seconds,
+            retry=cloud_retry,
         )
         return ProviderRouter(primary, local_fallback) if local_fallback else primary
 
-    if name == "anthropic":
-        primary = AnthropicProvider(
-            base_url=config.cloud_base_url or "https://api.anthropic.com",
-            model=config.cloud_model,
+    if name == "openai_compat" or (preset is not None and preset.protocol == "openai_compat"):
+        primary = OpenAICompatibleProvider(
+            base_url=config.cloud_base_url or (preset.base_url if preset else ""),
+            model=config.cloud_model or (preset.default_model if preset else ""),
             api_key=config.cloud_api_key,
+            name=name,
             timeout=config.request_timeout_seconds,
+            extra_headers=preset.extra_headers if preset else None,
+            retry=cloud_retry,
         )
         return ProviderRouter(primary, local_fallback) if local_fallback else primary
 
     raise ValueError(
         f"Unsupported provider '{config.provider}'. "
-        "Choose one of: mock, openai_compat, openrouter, gemini_compat, "
-        "anthropic, ollama, llamacpp."
+        "Choose one of: mock, nvidia (nemotron), openrouter, openai, "
+        "gemini_compat (gemini), anthropic (claude), openai_compat, ollama, llamacpp."
     )
