@@ -1,0 +1,125 @@
+"""Main J.A.R.V.I.S. orchestrator loop connecting brain, context, and tools."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+
+from src.brain import ConversationContext, ModelProvider, ProviderError
+
+from .dispatcher import ToolDispatcher
+from .tools import ToolExecutionResult, ToolRegistry
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class TurnResult:
+    """Complete outcome of handling one user turn."""
+
+    reply: str
+    provider: str
+    model: str
+    steps_used: int
+    tool_trace: list[ToolExecutionResult] = field(default_factory=list)
+    stopped_reason: str = "completed"
+    error: str | None = None
+
+
+class JarvisOrchestrator:
+    """Coordinates conversation context, AI provider turns, and tool execution."""
+
+    def __init__(
+        self,
+        provider: ModelProvider,
+        registry: ToolRegistry | None = None,
+        *,
+        context: ConversationContext | None = None,
+        dispatcher: ToolDispatcher | None = None,
+        max_tool_steps: int = 8,
+        tool_timeout_seconds: float = 25.0,
+    ) -> None:
+        self.provider = provider
+        self.registry = registry or ToolRegistry()
+        self.context = context or ConversationContext()
+        self.dispatcher = dispatcher or ToolDispatcher(
+            self.registry,
+            timeout_seconds=tool_timeout_seconds,
+        )
+        self.max_tool_steps = max(1, int(max_tool_steps))
+
+    def handle_user_message(self, text: str) -> TurnResult:
+        """Process a single user utterance through optional multi-step tool calls."""
+        user_text = text.strip()
+        if not user_text:
+            return TurnResult(
+                reply="",
+                provider=self.provider.name,
+                model=self.provider.model,
+                steps_used=0,
+                stopped_reason="empty_input",
+            )
+
+        self.context.add_user(user_text)
+        tool_specs = self.registry.specs()
+        trace: list[ToolExecutionResult] = []
+        last_provider = self.provider.name
+        last_model = self.provider.model
+
+        for step in range(1, self.max_tool_steps + 1):
+            try:
+                response = self.provider.generate(
+                    self.context.messages(),
+                    tools=tool_specs if tool_specs else None,
+                )
+            except ProviderError as exc:
+                logger.warning("Provider error during step %d: %s", step, exc)
+                msg = f"I could not reach the AI provider ({exc.provider}): {exc}"
+                return TurnResult(
+                    reply=msg,
+                    provider=exc.provider,
+                    model=last_model,
+                    steps_used=step,
+                    tool_trace=trace,
+                    stopped_reason="provider_error",
+                    error=str(exc),
+                )
+
+            last_provider = response.provider or self.provider.name
+            last_model = response.model or self.provider.model
+
+            self.context.add_assistant(
+                content=response.content,
+                tool_calls=response.tool_calls,
+            )
+
+            if not response.tool_calls:
+                return TurnResult(
+                    reply=response.content,
+                    provider=last_provider,
+                    model=last_model,
+                    steps_used=step,
+                    tool_trace=trace,
+                    stopped_reason="completed",
+                )
+
+            for call in response.tool_calls:
+                result = self.dispatcher.dispatch(call)
+                trace.append(result)
+                self.context.add_tool_result(
+                    tool_call_id=call.id,
+                    name=call.name,
+                    content=result.to_json(),
+                )
+
+        return TurnResult(
+            reply=(
+                f"I reached the safety limit of {self.max_tool_steps} reasoning/tool "
+                "step(s) for this request and paused to prevent a loop."
+            ),
+            provider=last_provider,
+            model=last_model,
+            steps_used=self.max_tool_steps,
+            tool_trace=trace,
+            stopped_reason="max_steps_reached",
+        )
