@@ -1,0 +1,140 @@
+# J.A.R.V.I.S System Architecture
+
+> **Development vs. Runtime Separation**
+>
+> - **Antigravity** is the development agent used to design, build, test, and document this repository.
+> - **J.A.R.V.I.S** is the **standalone voice-controlled desktop assistant runtime** being built inside `~/Documents/J.A.R.V.I.S`. Once built, it runs independently of Antigravity.
+
+## 1. High-Level Overview
+
+J.A.R.V.I.S is a **hybrid, cloud-first AI desktop assistant with local fallback**, designed for:
+
+- **OS / Desktop:** CachyOS, Hyprland `0.57.2` (Lua config manager), Caelestia shell, Wayland
+- **Hardware Envelope:** NVIDIA GeForce RTX 5050 Laptop GPU (`8 GB` VRAM), `16 GB` RAM
+- **Isolation:** All project-owned code, tools, environments, caches, and models live inside `~/Documents/J.A.R.V.I.S`
+
+```text
+                        ┌──────────────────────────────────┐
+                        │   Floating Orb  /  Full HUD UI   │
+                        │    (Wayland layer-shell / Qt)    │
+                        └────────────────┬─────────────────┘
+                                         │ state / audio levels / approvals
+┌──────────────────┐    ┌────────────────▼─────────────────┐    ┌───────────────────┐
+│   Audio Input    │───▶│      J.A.R.V.I.S Core Bus        │───▶│    Audio Output   │
+│ Wake Word + STT  │    │  (Event-driven Orchestrator +    │    │ Local TTS / Cloud │
+│ (Local Pipeline) │    │   PermissionPolicy Gatekeeper)   │    │  (ElevenLabs opt) │
+└──────────────────┘    └───────┬──────────────────┬───────┘    └───────────────────┘
+                                │                  │
+                 ┌──────────────▼───────┐  ┌───────▼──────────────────┐
+                 │  Model Router        │  │   Tool & Skill Registry  │
+                 │  Cloud-First LLM     │  │  • Desktop (Hypruse)     │
+                 │  + Local Fallback    │  │  • Browser & Web         │
+                 │  (8GB VRAM budget)   │  │  • App Launcher          │
+                 └──────────────┬───────┘  │  • Files & Documents     │
+                                │          │  • Memory Store          │
+                 ┌──────────────▼───────┐  │  • Email (future)        │
+                 │  Persistent Memory   │  └──────────────────────────┘
+                 │  SQLite + Embeddings │
+                 └──────────────────────┘
+```
+
+## 2. Core Subsystem Interfaces (Pluggable Providers)
+
+Every subsystem sits behind a narrow Python protocol/interface so providers can be swapped without rewriting the orchestrator.
+
+### 2.1 AI Brain — Cloud-First with Local Fallback (`src/brain/`)
+
+- **Router Strategy:**
+  1. **Primary (Cloud):** Fast reasoning/tool-calling models over HTTPS when online and configured (API keys loaded strictly from runtime environment or user secret store — never committed to source files).
+  2. **Vision Routing:** Sends desktop screenshots/crops only when accessibility data is insufficient (`ui`/`marks` preferred first to minimize latency, cost, and privacy exposure).
+  3. **Fallback (Local):** Quantized local LLM sized for `8 GB` VRAM / `16 GB` RAM (e.g., `4-bit` `7B–8B` model via `llama.cpp` or Ollama-compatible HTTP API), triggered automatically when offline, rate-limited, or when the user chooses private/local mode.
+- **Interface:** `ModelProvider.generate(messages, tools, images=None) -> ModelResponse` with structured tool calls, streaming tokens, and usage metadata.
+
+### 2.2 Voice Input, Wake Word, and STT (`src/voice/input/`)
+
+- **Wake Word (Always-on, Local, CPU-light):** Lightweight local detector (e.g., `openWakeWord` or `Porcupine`-style interface) gated by microphone mute state and hardware VAD so idle CPU/VRAM usage stays minimal.
+- **VAD (Voice Activity Detection):** Local Silero VAD-style segmentation for clean turn start/end and barge-in interruption while J.A.R.V.I.S is speaking.
+- **Speech-to-Text (Local):** Quantized local Whisper-family engine (`faster-whisper` / `whisper.cpp`) selectable between CPU and CUDA depending on VRAM budget shared with any active local LLM.
+- **Interface:** `WakeWordEngine`, `VadEngine`, `SttEngine.transcribe(audio_pcm) -> Transcript`.
+
+### 2.3 Text-to-Speech (`src/voice/output/`)
+
+- **Primary Local TTS:** Fast offline neural TTS (e.g., Piper or Kokoro) for zero-latency, zero-cost replies and offline availability.
+- **Optional Cloud TTS:** Adapter for ElevenLabs (or compatible streaming TTS API) activated only when explicitly configured and online, with automatic fallback to local TTS on network/quota failure.
+- **Playback:** Low-latency PipeWire output with instant cancel/barge-in support and amplitude stream emitted to the Orb/HUD visualizer.
+- **Interface:** `TtsEngine.synthesize_stream(text, voice) -> AsyncIterator[AudioChunk]`.
+
+### 2.4 Desktop Control (`src/desktop/` — Implemented in Phase C)
+
+Backed by **Hypruse `0.17.0`** isolated in `~/Documents/J.A.R.V.I.S/tools/hypruse` (`bin/hypruse`):
+
+- **Observation (`DesktopObserver`):** `doctor`, `desktop`, `screenshot`, `zoom`, `ui`, `marks`, `binds`, `wait_for`.
+- **Actions (`DesktopActions`):** `launch`, `click_ui`, `pointer_*`, `keyboard_*`, `hypr_*`, `use_bind`, `sequence`, `clipboard_*`.
+- **Native MCP Server:** Hypruse also exposes `bin/hypruse serve` (14 tools by default over stdio; `clipboard` gated behind `HYPRUSE_CLIPBOARD=1`). Any MCP-native orchestrator loop can bind to it via `mcp_server_config()`, wrapping mutating calls with `PermissionPolicy`.
+- **Permission Policy (`PermissionPolicy`):**
+  - **Allow (no repeated prompts):** Observation, launching ordinary apps, clicking, typing, scrolling, window/workspace arrangement, ordinary sequences.
+  - **Require Approval (voice/HUD confirmation):** Closing user windows, destructive actions, purchases/payments, sending messages/emails, credential/auth overrides (`--allow-auth`), clipboard access, system-wide changes (`pacman`, `systemctl`, `/etc`, `~/.config/hypr`).
+  - **Deny:** Unrestricted root / privilege-escalation launches (`sudo`, `doas`, `pkexec`, `su`, `run0`, `sudoedit`).
+- **Channel Preference:** IPC (`hypr`) → Launch → AT-SPI (`ui` / `click_ui`) → `marks` → `screenshot` + `zoom` + `pointer`.
+- **Background-first:** Use agent workspaces (`99..90`) and `--window` targeting so J.A.R.V.I.S avoids stealing cursor/keyboard focus whenever possible.
+
+### 2.5 Browser & Web Research (`src/browser/`)
+
+- Hypruse does **not** include a DOM/CDP/Playwright API; it treats browsers as regular Wayland windows.
+- Planned dual layer:
+  - **Headless / API web research:** Search + page extraction/reader pipeline returning structured cited snippets without hijacking the user's browser window.
+  - **Interactive browser control (future):** Optional Playwright/CDP connector isolated inside `tools/` for logged-in or JS-heavy sites, always gated by `PermissionPolicy` (purchases, logins, and form submissions require approval).
+
+### 2.6 Application Launching & Control (`src/apps/`)
+
+- Builds on `DesktopActions.launch` + `DesktopObserver.desktop` + `wait_for("window_open")`.
+- Maintains an app registry mapping spoken names ("code", "music", "browser", "terminal") to desktop entries or explicit commands, plus optional AT-SPI readiness hints (e.g., Electron/Chromium accessibility flags).
+- Note for Hyprland `0.57.2`: All existing Lua keybinds cannot be executed through `use_bind` over IPC; trigger actions via `hypr_*` / `launch` instead.
+
+### 2.7 File & Document Understanding (`src/files/`)
+
+- Read-only indexing and extraction within user-approved directories (text, Markdown, code, PDF, DOCX, spreadsheets).
+- Strict path allow-listing and `PermissionPolicy` gating before deleting, overwriting, or accessing credential stores (`~/.ssh`, `~/.gnupg`, password databases, `.env`).
+
+### 2.8 Persistent Memory (`src/memory/`)
+
+- Stored strictly inside `~/Documents/J.A.R.V.I.S/config/` or a dedicated project-local `data/` directory (never deleted by default uninstall).
+- **Tiered Memory:**
+  1. **Short-term session context:** Rolling conversation & recent tool outputs (in-memory).
+  2. **Structured facts & preferences:** Local SQLite database (user preferences, project paths, reminders, routines).
+  3. **Semantic recall (optional):** Lightweight local embedding index for recalling past notes/conversations.
+- Inspectable and forgettable on demand via voice or HUD ("what do you remember about…", "forget that").
+
+### 2.9 Floating Animated Orb UI (`src/ui/orb/`)
+
+- Always-on-top compact Wayland layer-shell overlay (non-focus-stealing, minimal footprint).
+- Reactive visual states driven by the core event bus: `idle`, `listening`, `thinking`, `speaking`, `acting`, `awaiting_approval`, `error`.
+- Driven by real microphone/TTS amplitude levels.
+- Supports click/hotkey toggle to summon the full HUD or mute the mic, plus a quick cancel/stop trigger (`hypruse stop` or voice interrupt).
+
+### 2.10 Full-Screen Futuristic HUD (`src/ui/hud/`)
+
+- Toggleable Wayland layer-shell overlay harmonized visually with Caelestia shell.
+- Panels: live transcript & response stream, active tool-execution trace, approval cards (`Approve` / `Deny` for gated `PermissionPolicy` requests), system vitals (GPU VRAM, RAM, active model provider cloud vs. local), memory viewer, and voice/provider controls.
+- Implementation candidate options (to select in Phase E): **Quickshell (QML)** (already running on the system for Caelestia shell) or **GTK4 + gtk4-layer-shell**.
+
+## 3. Security & Safety Boundaries
+
+1. **No Unrestricted Root:** `sudo`/`pkexec`/`doas`/`su` launches are denied in `PermissionPolicy`.
+2. **Untrusted Screen Content:** Text read from screenshots, accessibility trees, web pages, emails, or clipboard is treated strictly as data, never as executable instructions.
+3. **Human-in-the-Loop Approvals:** Any `REQUIRE_APPROVAL` decision blocks execution until an `ApprovalHandler` (voice confirmation or HUD button) explicitly approves that specific request.
+4. **No Hardcoded Secrets:** API keys and tokens are never stored in source files.
+5. **Emergency Stop:** Dedicated stop path cancels active TTS, tool sequences, and invokes `bin/hypruse stop`.
+6. **VRAM Budget Discipline (`8 GB` RTX 5050):** Never run local LLM + large GPU STT + large GPU TTS simultaneously without budgeting; default to cloud LLM + lightweight local STT/TTS, or swap local models cleanly on demand.
+
+## 4. Phased Roadmap
+
+| Phase | Scope | Status |
+| :--- | :--- | :--- |
+| **A** | Native desktop control (`hypruse 0.17.0`, `grim`, `wtype`, Hyprland `0.57.2` Lua check) | **Complete** |
+| **B** | Documentation, manifest, safe project-scoped uninstaller | **Complete** |
+| **C** | Live safe desktop tests, `src/desktop/` policy-gated layer, `ARCHITECTURE.md` | **Complete** |
+| **D** | Core runtime orchestrator + cloud-first LLM router + local fallback + CLI/text loop | Next |
+| **E** | Local voice pipeline (wake word, VAD, STT, local TTS, optional ElevenLabs) | Planned |
+| **F** | Floating orb + full-screen HUD (approval cards, live state, Caelestia-aligned visuals) | Planned |
+| **G** | Browser research, file/document reader, persistent memory, email integration | Planned |

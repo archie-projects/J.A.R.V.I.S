@@ -1,0 +1,55 @@
+# J.A.R.V.I.S Install Manifest
+# Generated: 2026-12-23
+# Phase: A (Native desktop control)
+# Project root: /home/archie-linux/Documents/J.A.R.V.I.S
+#
+# Format: <scope>|<relative-or-absolute-path>|<description>
+# Only entries prefixed with "project-removable|" are removed by uninstall.fish.
+# Pre-existing directories, system packages, and external runtimes are NEVER removed.
+
+project-removable|bin/hypruse|Symlink to tools/hypruse/bin/hypruse (hypruse 0.17.0 CLI/MCP server)
+project-removable|tools/hypruse|Isolated uv virtual environment containing hypruse 0.17.0 and 28 dependencies
+project-removable|tools/.gitignore|uv tool directory metadata created during install
+project-removable|tools/.lock|uv tool directory lockfile created during install
+project-cache-contents|cache|Project-local uv download cache (UV_CACHE_DIR); contents removed on uninstall
+
+# Project documentation and management files (kept on default uninstall)
+project-doc|README.md|Project overview and architecture summary
+project-doc|ARCHITECTURE.md|Standalone J.A.R.V.I.S runtime architecture and roadmap
+project-doc|INSTALLATION.md|Installation guide, diagnostics, and Hyprland 0.57.2 Lua notes
+project-doc|DEPENDENCIES.md|System, project-local, and planned dependency inventory
+project-doc|install-manifest.txt|This manifest file
+project-doc|uninstall.fish|Safe project-scoped uninstaller script
+
+# Project source code and tests (kept on default uninstall)
+project-src|src/desktop/__init__.py|Desktop-control package exports
+project-src|src/desktop/models.py|Structured result, exit-code, and policy models
+project-src|src/desktop/policy.py|PermissionPolicy (allow ordinary, gate sensitive, deny root)
+project-src|src/desktop/hypruse_client.py|Hypruse CLI JSON subprocess adapter
+project-src|src/desktop/observer.py|Strictly read-only desktop observation API
+project-src|src/desktop/actions.py|Policy-gated desktop action API
+project-src|src/desktop/mcp_config.py|Hypruse native MCP stdio server descriptor and probe
+project-src|src/desktop/README.md|Desktop-control package documentation
+project-src|tests/disposable_gtk_app.py|Disposable GTK 3 test window for live Hypruse checks
+project-src|tests/test_desktop_layer.py|Unit tests for src/desktop layer
+
+# Pre-existing workspace directories (not created in Phase A, preserved)
+preexisting-dir|bin|Pre-existing workspace directory
+preexisting-dir|cache|Pre-existing workspace directory
+preexisting-dir|config|Pre-existing workspace directory (user config/data)
+preexisting-dir|logs|Pre-existing workspace directory (logs)
+preexisting-dir|models|Pre-existing workspace directory (local models)
+preexisting-dir|src|Pre-existing workspace directory (source code)
+preexisting-dir|tools|Pre-existing workspace directory
+preexisting-file|test.txt|Pre-existing workspace test file
+
+# External pre-existing system/user dependencies (NOT owned by J.A.R.V.I.S, NEVER removed)
+external-preexisting|/home/archie-linux/.local/share/uv/python/cpython-3.12.14-linux-x86_64-gnu|Pre-existing uv-managed Python 3.12.14 (installed Aug 24) symlinked by tools/hypruse/bin/python
+external-preexisting|/usr/bin/Hyprland|System package hyprland 0.57.2-5.1
+external-preexisting|/usr/bin/hyprctl|System package hyprland 0.57.2-5.1
+external-preexisting|/usr/bin/grim|System package grim 1.5.0-2.1
+external-preexisting|/usr/bin/wtype|System package wtype 0.4-2.2 (installed by user via pacman; not removed by uninstall.fish)
+external-preexisting|/usr/bin/busctl|System package systemd 262.3-1
+external-preexisting|/usr/bin/uv|System package uv 0.14.0-1.1
+external-preexisting|/usr/bin/python3|System package python 3.14.10-4
+external-preexisting|/usr/bin/fish|System package fish 4.9.3

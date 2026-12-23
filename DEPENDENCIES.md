@@ -1,0 +1,75 @@
+# Dependencies
+
+## System Dependencies (Pre-existing)
+
+| Dependency | Status | Installed Version / Path | Purpose |
+| :--- | :--- | :--- | :--- |
+| `Hyprland` / `hyprctl` | Present | `hyprland 0.57.2-5.1` (`/usr/bin/Hyprland`, `/usr/bin/hyprctl`) | Wayland compositor & IPC control (Lua config manager) |
+| `grim` | Present | `grim 1.5.0-2.1` (`/usr/bin/grim`) | Wayland screenshots & `grim -T` window-self capture |
+| `wtype` | Present | `wtype 0.4-2.2` (`/usr/bin/wtype`) | Wayland virtual keyboard input required by Hypruse (`keyboard type`, `keyboard key`) |
+| `busctl` (`systemd`) | Present | `systemd 262.3-1` (`/usr/bin/busctl`) | AT-SPI accessibility bus inspection & `ui`/`click_ui` |
+| `uv` | Present | `uv 0.14.0-1.1` (`/usr/bin/uv`) | Isolated Python tool installation & caching |
+| `python` (system) | Present | `python 3.14.10-4` (`/usr/bin/python3`) | System Python (not used by `hypruse` venv) |
+| `python` (`uv`-managed) | Present | `cpython-3.12.14` (`~/.local/share/uv/python/cpython-3.12.14-linux-x86_64-gnu`) | Pre-existing runtime linked by `tools/hypruse/bin/python` |
+| `fish` | Present | `fish 4.9.3` (`/usr/bin/fish`) | Shell runtime for `uninstall.fish` |
+| `lua` / `luajit` | Present | `/usr/bin/lua`, `/usr/bin/luajit` | Lua interpreters present on system |
+| `imagemagick` (`magick` / `convert`) | Present | `/usr/bin/magick`, `/usr/bin/convert` | Required by `hypruse marks` for numbered control overlays |
+| `PyGObject` (`gi`) + GTK 3.0 / 4.0 | Present | System Python (`gi`) | Used by `tests/disposable_gtk_app.py` verification window |
+| `git` / `curl` | Present | `/usr/bin/git`, `/usr/bin/curl` | Standard developer utilities |
+
+## Missing System Dependencies
+
+None for Phases A–C (`hypruse doctor` passes all 11 checks, exit code `0`).
+
+## Phase C Code Dependencies (`src/desktop/`)
+
+**None added.** `src/desktop/` and `tests/test_desktop_layer.py` use only the Python standard library and invoke the isolated `~/Documents/J.A.R.V.I.S/bin/hypruse` binary.
+
+## Project-Local Dependencies (Isolated in `~/Documents/J.A.R.V.I.S/tools/hypruse`)
+
+Installed by `uv tool install hypruse` with `UV_TOOL_DIR`, `UV_TOOL_BIN_DIR`, and `UV_CACHE_DIR` scoped to the project workspace (`29` packages total):
+
+| Package | Version |
+| :--- | :--- |
+| `hypruse` | `0.17.0` |
+| `annotated-types` | `0.8.0` |
+| `anyio` | `4.16.0` |
+| `attrs` | `26.1.0` |
+| `cffi` | `2.1.1` |
+| `click` | `8.5.1` |
+| `cryptography` | `51.0.1` |
+| `h11` | `0.16.0` |
+| `httpcore2` | `2.18.1` |
+| `httpx2` | `2.18.1` |
+| `idna` | `3.22` |
+| `jsonschema` | `4.26.0` |
+| `jsonschema-specifications` | `2025.9.1` |
+| `mcp` | `2.4.1` |
+| `mcp-types` | `2.4.1` |
+| `opentelemetry-api` | `1.46.2` |
+| `pycparser` | `3.12` |
+| `pydantic` | `2.14.4` |
+| `pydantic-core` | `2.50.5` |
+| `pyjwt` | `2.15.1` |
+| `python-multipart` | `0.0.37` |
+| `referencing` | `0.37.0` |
+| `rpds-py` | `2026.9.1` |
+| `sse-starlette` | `4.0.1` |
+| `starlette` | `1.11.2` |
+| `truststore` | `0.10.5` |
+| `typing-extensions` | `4.16.0` |
+| `typing-inspection` | `0.4.5` |
+| `uvicorn` | `0.58.0` |
+
+*Note: `hypruse 0.17.0` requires Python `>=3.11`.*
+
+## Optional / Future Phase Dependencies (Not Yet Installed)
+
+Planned for subsequent phases — **not** installed during Phase A:
+
+- **Voice (Local):** Wake word engine, local STT (e.g., Whisper / faster-whisper), local TTS (e.g., Piper / Kokoro), audio I/O (PipeWire / PortAudio bindings).
+- **Voice (Cloud, optional):** ElevenLabs API client.
+- **LLM & Vision:** Cloud API SDKs and local fallback runtime (e.g., llama.cpp / Ollama / vLLM sized for 8 GB VRAM).
+- **UI:** Floating orb and full-screen HUD framework (Wayland layer-shell / Quickshell / GTK4 / Qt).
+- **Automation & Integrations:** Browser research tools, document readers, persistent memory store, email integration.
+- **Accessibility flags (optional):** `--force-renderer-accessibility` + `hypruse a11y on` for Electron/Chromium apps that do not expose AT-SPI trees by default (e.g., Spotify, VS Code).

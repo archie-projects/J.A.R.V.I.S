@@ -1,0 +1,29 @@
+# Secrets & local environment overrides
+.env
+.env.*
+!.env.example
+
+# Project-local environments, binaries, caches, logs, and models
+bin/
+tools/
+cache/
+logs/
+models/
+config/*.db
+config/*.sqlite*
+config/*.json
+
+# Python bytecode & test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+*.egg-info/
+
+# OS / editor noise
+.DS_Store
+*.swp
+*~
