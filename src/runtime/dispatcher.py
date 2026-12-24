@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextvars
 import logging
 import time
 from typing import Any
@@ -124,8 +125,9 @@ class ToolDispatcher:
         )
 
         start = time.monotonic()
+        ctx = contextvars.copy_context()
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-        future = executor.submit(entry.handler, dict(call.arguments))
+        future = executor.submit(ctx.run, entry.handler, dict(call.arguments))
         try:
             result = future.result(timeout=self.timeout_seconds)
             elapsed_ms = (time.monotonic() - start) * 1000.0

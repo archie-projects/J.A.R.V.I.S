@@ -72,6 +72,14 @@ project-src|src/mcp/stdio_client.py|Stdlib JSON-RPC 2.0 MCP stdio client with st
 project-src|src/mcp/hub.py|Multi-server McpClientHub registering external tools into ToolRegistry
 project-doc|config/mcp.json.example|Safe MCP server configuration template
 project-doc|docs/OPEN_SOURCE_ECOSYSTEM_RESEARCH.md|Open-source ecosystem research and general-agent architecture proposal
+project-doc|docs/DESKTOP_AUTOMATION_BENCHMARK.md|Milestone B empirical Hyprland benchmark (Hypruse vs computer-use-linux)
+project-src|src/agent/__init__.py|Milestone C general-purpose agent loop and async task runner exports
+project-src|src/agent/models.py|AgentTask, TaskStatus, VerificationState, PlanStep, StepEvidence models
+project-src|src/agent/tool_selector.py|Dynamic scalable ToolSelector preventing prompt bloat across large registries
+project-src|src/agent/store.py|SQLite TaskStore persisting sanitized task state and evidence
+project-src|src/agent/loop.py|General AgentLoop (Understand->Plan->Select->Execute->Observe->Verify->Replan)
+project-src|src/agent/runner.py|Non-blocking concurrent AsyncTaskRunner with cancellation and summaries
+project-src|src/agent/task_tools.py|task_start/list/status/cancel/continue tools for voice and text interfaces
 project-src|src/interfaces/__init__.py|Interface exports
 project-src|src/interfaces/cli.py|Interactive terminal chat CLI
 project-src|src/interfaces/voice_cli.py|Terminal voice mode CLI (push-to-talk, device discovery)
@@ -119,6 +127,7 @@ project-src|tests/test_pipecat_f5.py|Tests for Phase F5 Pipecat config, wake gat
 project-src|tests/voice_acceptance.py|Real voice latency benchmark and interactive human acceptance diagnostic
 project-src|tests/test_app_registry.py|Tests for Phase G1 Application Registry, .desktop parser, and grounded open_app
 project-src|tests/test_mcp_hub.py|Tests for Milestone A Universal MCP Client Hub, real stdio server, policy, and isolation
+project-src|tests/test_agent_c.py|Tests for Milestone C general agent loop, replan, parallel reads, async tasks, and E2E
 
 # Pre-existing workspace directories (not created in Phase A, preserved)
 preexisting-dir|bin|Pre-existing workspace directory

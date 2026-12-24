@@ -27,6 +27,11 @@ CLIENT_MESSAGE_TYPES = frozenset({
     "audit_recent",
     "approval_respond",
     "hud_toggle",
+    "task_list",
+    "task_status",
+    "task_start",
+    "task_cancel",
+    "task_continue",
 })
 
 
@@ -97,3 +102,12 @@ def _validate_fields(msg_type: str, obj: dict[str, Any]) -> None:
     elif msg_type == "audit_recent":
         if "limit" in obj and (not isinstance(obj["limit"], int) or isinstance(obj["limit"], bool)):
             raise ProtocolError("audit_recent 'limit' must be an integer.")
+    elif msg_type == "task_start":
+        goal = obj.get("goal")
+        if not isinstance(goal, str) or not goal.strip():
+            raise ProtocolError("task_start requires non-empty string 'goal'.")
+        if len(goal) > 8_000:
+            raise ProtocolError("task_start goal exceeds 8000 characters.")
+    elif msg_type in ("task_status", "task_cancel", "task_continue"):
+        if "task_id" in obj and obj["task_id"] is not None and not isinstance(obj["task_id"], str):
+            raise ProtocolError(f"{msg_type} 'task_id' must be a string.")

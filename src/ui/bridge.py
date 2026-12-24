@@ -218,6 +218,7 @@ class HudBridgeService:
         voice_session: VoiceSession | None = None,
         wake_listener: WakeWordListener | None = None,
         pipecat_runtime: Any = None,
+        task_runner: Any = None,
         memory_store: MemoryStore | None = None,
         audit_store: AuditStore | None = None,
         approval_timeout_seconds: float = 120.0,
@@ -229,6 +230,7 @@ class HudBridgeService:
         self.voice_session = voice_session
         self.wake_listener = wake_listener
         self.pipecat_runtime = pipecat_runtime
+        self.task_runner = task_runner
         self.memory_store = memory_store or orchestrator.memory_store
         self.audit_store = audit_store or orchestrator.dispatcher.audit_store
         self.approval_timeout_seconds = max(1.0, float(approval_timeout_seconds))
@@ -248,6 +250,29 @@ class HudBridgeService:
 
     def set_broadcast(self, fn: Callable[[str, dict[str, Any]], None]) -> None:
         self._broadcast_fn = fn
+
+    def set_task_runner(self, runner: Any) -> None:
+        self.task_runner = runner
+        if runner is not None and hasattr(runner, "set_update_callback"):
+            runner.set_update_callback(self.on_task_update)
+
+    def on_task_update(self, task: Any) -> None:
+        """Broadcast background agent task progress to connected HUD clients."""
+        payload = task.brief() if hasattr(task, "brief") else {}
+        self._emit("task_updated", {"task": payload, "tasks": self._safe_list_tasks()})
+        if payload.get("status") in ("completed", "failed", "cancelled", "timed_out"):
+            self._add_activity(
+                f"Task {payload.get('task_id')}: {payload.get('status')}",
+                "ok" if payload.get("status") == "completed" else "warn",
+            )
+
+    def _safe_list_tasks(self, *, include_finished: bool = True, limit: int = 20) -> list[dict[str, Any]]:
+        if self.task_runner is None:
+            return []
+        try:
+            return [t.brief() for t in self.task_runner.list_tasks(include_finished=include_finished, limit=limit)]
+        except Exception:
+            return []
 
     def _emit(self, msg_type: str, payload: dict[str, Any]) -> None:
         if self._broadcast_fn is not None:
@@ -377,10 +402,14 @@ class HudBridgeService:
 
             self._add_activity(f"Approval requested: {request.action}", "approval")
             self._emit("approval_request", pending.to_dict())
+            if self.task_runner is not None and hasattr(self.task_runner, "notify_approval_waiting"):
+                self.task_runner.notify_approval_waiting(True, detail=f"Waiting for approval: {request.action}")
 
             resolved = pending.event.wait(timeout=self.approval_timeout_seconds)
             with self._lock:
                 self._pending_approvals.pop(req_id, None)
+            if self.task_runner is not None and hasattr(self.task_runner, "notify_approval_waiting"):
+                self.task_runner.notify_approval_waiting(False, detail=f"Approval resolved for {request.action}")
 
             approved = bool(resolved and pending.approved)
             reason = (
@@ -518,6 +547,7 @@ class HudBridgeService:
             "pending_approvals": pending,
             "memories": self._safe_list_memories(limit=25),
             "audit": self._safe_list_audit(limit=25),
+            "tasks": self._safe_list_tasks(limit=20),
         }
 
     def _safe_list_memories(
@@ -686,6 +716,52 @@ class HudBridgeService:
         if mtype == "send_message":
             text = msg["text"].strip()
             return self._handle_send_message(text)
+
+        if mtype == "task_list":
+            include_fin = bool(msg.get("include_finished", True))
+            return {
+                "type": "tasks_updated",
+                "tasks": self._safe_list_tasks(include_finished=include_fin, limit=int(msg.get("limit", 20))),
+            }
+
+        if mtype == "task_status":
+            if self.task_runner is None:
+                return {"type": "error", "error": "Task runner is not initialized."}
+            tid = msg.get("task_id")
+            task = self.task_runner.get_task(tid) if tid else self.task_runner.latest_task()
+            if task is None:
+                return {"type": "error", "error": f"Task '{tid}' not found." if tid else "No tasks recorded."}
+            return {
+                "type": "task_detail",
+                "task": task.to_dict(),
+                "spoken_summary": self.task_runner.spoken_status_summary(task.task_id),
+            }
+
+        if mtype == "task_start":
+            if self.task_runner is None:
+                return {"type": "error", "error": "Task runner is not initialized."}
+            task = self.task_runner.submit(str(msg["goal"]).strip())
+            self._add_activity(f"Started background task {task.task_id}", "info")
+            return {"type": "task_started", "task": task.brief()}
+
+        if mtype == "task_cancel":
+            if self.task_runner is None:
+                return {"type": "error", "error": "Task runner is not initialized."}
+            task = self.task_runner.cancel_task(msg.get("task_id"))
+            if task is None:
+                return {"type": "error", "error": "No matching active task to cancel."}
+            return {"type": "task_cancelled", "task": task.brief()}
+
+        if mtype == "task_continue":
+            if self.task_runner is None:
+                return {"type": "error", "error": "Task runner is not initialized."}
+            task = self.task_runner.resume_task(
+                msg.get("task_id"),
+                instruction=str(msg.get("instruction") or ""),
+            )
+            if task is None:
+                return {"type": "error", "error": "No previous task found to continue."}
+            return {"type": "task_started", "task": task.brief()}
 
         return {"type": "error", "error": f"Unhandled message type '{mtype}'."}
 

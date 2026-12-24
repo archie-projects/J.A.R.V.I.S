@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Sequence
 
+from src.agent import AgentLoop, AsyncTaskRunner, TaskStore, ToolSelector, register_task_tools
 from src.audit import AuditStore
 from src.brain import ConversationContext, ModelProvider, list_provider_presets, redact_secrets
 from src.desktop import HypruseClient, PermissionPolicy
@@ -158,6 +159,33 @@ def build_orchestrator(
         secrets=secrets,
         audit_store=audit_store,
     )
+    task_store: TaskStore | None = None
+    try:
+        task_store = TaskStore(config.tasks_db_path, secrets=secrets)
+    except (sqlite3.Error, OSError) as exc:
+        logging.getLogger(__name__).warning("Task DB unavailable: %s", exc)
+    agent_loop = AgentLoop(
+        active_provider,
+        registry,
+        dispatcher,
+        memory_store=memory_store,
+        memory_project=config.memory_project,
+        memory_max_items=config.memory_max_context_items,
+        memory_max_chars=config.memory_max_context_chars,
+        tool_selector=ToolSelector(registry, max_tools=config.max_tools_per_turn),
+        max_steps=max(config.max_tool_steps, 12),
+        secrets=secrets,
+    )
+    task_runner = AsyncTaskRunner(
+        agent_loop,
+        task_store=task_store,
+        audit_store=audit_store,
+        memory_store=memory_store,
+        memory_project=config.memory_project,
+        max_concurrent=config.max_concurrent_tasks,
+        default_timeout_seconds=config.task_timeout_seconds,
+    )
+    register_task_tools(registry, task_runner)
     orchestrator = JarvisOrchestrator(
         active_provider,
         registry,
@@ -171,6 +199,8 @@ def build_orchestrator(
         tool_timeout_seconds=config.tool_timeout_seconds,
     )
     orchestrator.mcp_hub = mcp_hub  # type: ignore[attr-defined]
+    orchestrator.task_runner = task_runner  # type: ignore[attr-defined]
+    orchestrator.task_store = task_store  # type: ignore[attr-defined]
     return orchestrator
 
 
@@ -179,6 +209,8 @@ def _help_text() -> str:
         "Commands:\n"
         "  /help     Show this help message\n"
         "  /tools    List registered observe and action tools\n"
+        "  /tasks    List background tasks and status\n"
+        "  /cancel   Cancel active background task (or /cancel <id>)\n"
         "  /config   Show active configuration (secrets redacted)\n"
         "  /clear    Clear conversation history\n"
         "  /exit     Quit J.A.R.V.I.S. (also /quit, exit, quit)"
@@ -229,6 +261,23 @@ def run_repl(
             act = orchestrator.registry.action_names()
             output_fn(f"Observe tools ({len(obs)}): {', '.join(obs) or 'none'}")
             output_fn(f"Action tools  ({len(act)}): {', '.join(act) or 'none'}")
+            continue
+        if cmd == "/tasks":
+            runner = getattr(orchestrator, "task_runner", None)
+            if runner is None:
+                output_fn("Task runner unavailable.")
+            else:
+                output_fn(json.dumps([t.brief() for t in runner.list_tasks(include_finished=True, limit=10)], indent=2))
+            continue
+        if cmd.startswith("/cancel"):
+            runner = getattr(orchestrator, "task_runner", None)
+            tid = text.split(None, 1)[1].strip() if len(text.split(None, 1)) > 1 else None
+            cancelled = runner.cancel_task(tid) if runner is not None else None
+            output_fn(
+                f"Cancelled task {cancelled.task_id}."
+                if cancelled is not None
+                else "No matching active task to cancel."
+            )
             continue
 
         result = orchestrator.handle_user_message(text)
@@ -451,6 +500,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     mcp_hub = getattr(orchestrator, "mcp_hub", None)
+    task_runner = getattr(orchestrator, "task_runner", None)
+    task_store = getattr(orchestrator, "task_store", None)
     try:
         if args.once is not None:
             result = orchestrator.handle_user_message(args.once)
@@ -461,6 +512,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         if mcp_hub is not None:
             mcp_hub.shutdown(registry=orchestrator.registry)
+        if task_runner is not None:
+            task_runner.shutdown(wait=False)
+        if task_store is not None:
+            task_store.close()
 
 
 if __name__ == "__main__":

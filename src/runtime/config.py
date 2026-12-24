@@ -25,6 +25,7 @@ DEFAULT_HYPRUSE_BIN = PROJECT_ROOT / "bin" / "hypruse"
 DEFAULT_MEMORY_DB_PATH = PROJECT_ROOT / "config" / "memory.db"
 DEFAULT_AUDIT_DB_PATH = PROJECT_ROOT / "config" / "audit.db"
 DEFAULT_MCP_CONFIG_PATH = PROJECT_ROOT / "config" / "mcp.json"
+DEFAULT_TASKS_DB_PATH = PROJECT_ROOT / "config" / "tasks.db"
 
 
 def _parse_bool(value: str | None, default: bool = False) -> bool:
@@ -104,6 +105,10 @@ class RuntimeConfig:
     audit_db_path: Path = DEFAULT_AUDIT_DB_PATH
     mcp_enabled: bool = True
     mcp_config_path: Path = DEFAULT_MCP_CONFIG_PATH
+    tasks_db_path: Path = DEFAULT_TASKS_DB_PATH
+    task_timeout_seconds: float = 180.0
+    max_concurrent_tasks: int = 3
+    max_tools_per_turn: int = 24
 
     @classmethod
     def from_env(
@@ -154,6 +159,7 @@ class RuntimeConfig:
         mem_db_raw = merged.get("JARVIS_MEMORY_DB_PATH", "").strip()
         audit_db_raw = merged.get("JARVIS_AUDIT_DB_PATH", "").strip()
         mcp_cfg_raw = merged.get("JARVIS_MCP_CONFIG_PATH", "").strip()
+        tasks_db_raw = merged.get("JARVIS_TASKS_DB_PATH", "").strip()
 
         return cls(
             provider=provider,
@@ -185,6 +191,10 @@ class RuntimeConfig:
             audit_db_path=Path(audit_db_raw) if audit_db_raw else DEFAULT_AUDIT_DB_PATH,
             mcp_enabled=_parse_bool(merged.get("JARVIS_MCP_ENABLED"), default=True),
             mcp_config_path=Path(mcp_cfg_raw) if mcp_cfg_raw else DEFAULT_MCP_CONFIG_PATH,
+            tasks_db_path=Path(tasks_db_raw) if tasks_db_raw else DEFAULT_TASKS_DB_PATH,
+            task_timeout_seconds=_parse_float(merged.get("JARVIS_TASK_TIMEOUT_SECONDS"), 180.0, minimum=5.0),
+            max_concurrent_tasks=_parse_int(merged.get("JARVIS_MAX_CONCURRENT_TASKS"), 3, minimum=1),
+            max_tools_per_turn=_parse_int(merged.get("JARVIS_MAX_TOOLS_PER_TURN"), 24, minimum=4),
         )
 
     def safe_dict(self) -> dict[str, Any]:
@@ -217,6 +227,10 @@ class RuntimeConfig:
             "audit_db_path": str(self.audit_db_path),
             "mcp_enabled": self.mcp_enabled,
             "mcp_config_path": str(self.mcp_config_path),
+            "tasks_db_path": str(self.tasks_db_path),
+            "task_timeout_seconds": self.task_timeout_seconds,
+            "max_concurrent_tasks": self.max_concurrent_tasks,
+            "max_tools_per_turn": self.max_tools_per_turn,
         }
 
 

@@ -43,8 +43,10 @@ DEFAULT_VOICE_SYSTEM_PROMPT = (
     "Never claim an app opened, a website loaded, or a task succeeded if a tool "
     "returned ok false or window_verified false, and never infer success from a "
     "workspace switch or typing alone. Report partial success and failures plainly, "
-    "and use desktop_observe to verify real window state. Remember earlier turns in "
-    "the conversation naturally."
+    "and use desktop_observe to verify real window state. For longer multi-step tasks, "
+    "use task_start so work runs in the background while we keep talking, and use "
+    "task_list, task_status, task_cancel, or task_continue when asked about progress, "
+    "stopping, resuming, or summarizing. Remember earlier turns in the conversation naturally."
 )
 
 

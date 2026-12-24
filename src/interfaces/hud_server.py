@@ -12,6 +12,7 @@ import threading
 from pathlib import Path
 from typing import Sequence
 
+from src.agent import AgentLoop, AsyncTaskRunner, TaskStore, ToolSelector, register_task_tools
 from src.audit import AuditStore
 from src.brain import ConversationContext
 from src.desktop import HypruseClient, PermissionPolicy
@@ -286,6 +287,36 @@ def main(argv: Sequence[str] | None = None) -> int:
         obs, act = register_desktop_tools(registry, client=client, policy=policy)
         register_app_tools(registry, observer=obs, actions=act)
 
+    task_store: TaskStore | None = None
+    try:
+        task_store = TaskStore(runtime_cfg.tasks_db_path, secrets=secrets)
+    except Exception as exc:
+        logger.warning("TaskStore unavailable (running tasks in memory only): %s", exc)
+
+    agent_loop = AgentLoop(
+        provider,
+        registry,
+        dispatcher,
+        memory_store=memory_store,
+        memory_project=runtime_cfg.memory_project,
+        memory_max_items=runtime_cfg.memory_max_context_items,
+        memory_max_chars=runtime_cfg.memory_max_context_chars,
+        tool_selector=ToolSelector(registry, max_tools=runtime_cfg.max_tools_per_turn),
+        max_steps=max(runtime_cfg.max_tool_steps, 12),
+        secrets=secrets,
+    )
+    task_runner = AsyncTaskRunner(
+        agent_loop,
+        task_store=task_store,
+        audit_store=audit_store,
+        memory_store=memory_store,
+        memory_project=runtime_cfg.memory_project,
+        max_concurrent=runtime_cfg.max_concurrent_tasks,
+        default_timeout_seconds=runtime_cfg.task_timeout_seconds,
+    )
+    register_task_tools(registry, task_runner)
+    bridge.set_task_runner(task_runner)
+
     mcp_hub: McpClientHub | None = None
     if not args.no_mcp and runtime_cfg.mcp_enabled and runtime_cfg.mcp_config_path.is_file():
         try:
@@ -315,6 +346,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 mcp_hub.shutdown(registry=registry)
             except Exception as exc:
                 logger.warning("MCP hub shutdown warning: %s", exc)
+        try:
+            task_runner.shutdown(wait=False)
+        except Exception as exc:
+            logger.warning("Task runner shutdown warning: %s", exc)
+        if task_store is not None:
+            try:
+                task_store.close()
+            except Exception:
+                pass
         if bridge.pipecat_runtime is not None:
             try:
                 bridge.pipecat_runtime.shutdown()
