@@ -467,8 +467,9 @@ class HudBridgeService:
     def _handle_voice_trigger(self, trigger_type: str) -> dict[str, Any]:
         if self.voice_session is None:
             note = (
-                "Voice hardware session is not attached yet. "
-                "Install/configure STT & TTS models (Phase F4.1) or run with tools/voice/bin/python."
+                "Voice hardware session is not attached because STT/TTS are set to 'mock'. "
+                "Set JARVIS_STT_ENGINE=faster_whisper, JARVIS_TTS_ENGINE=piper, and "
+                "JARVIS_WAKE_ENGINE=openwakeword in .env, then restart launch-hud.fish."
             )
             self._emit("voice_state", {"voice_state": "error", "detail": note, "mic_enabled": False, "wake_active": False})
             self._add_activity("Voice unavailable (no live session)", "warn")

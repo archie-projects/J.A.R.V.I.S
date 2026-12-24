@@ -26,7 +26,16 @@ echo "Starting J.A.R.V.I.S. HUD IPC server on $sock_path (using $py_bin) ..."
 $py_bin -m src.interfaces.hud_server --socket "$sock_path" $argv &
 set -l server_pid $last_pid
 
-sleep 0.4
+for i in (seq 1 50)
+    if test -S "$sock_path"
+        break
+    end
+    if not kill -0 $server_pid 2>/dev/null
+        echo "Error: HUD IPC server exited early." >&2
+        exit 1
+    end
+    sleep 0.1
+end
 echo "Starting Quickshell HUD (Ctrl+C to stop both) ..."
 quickshell -p "$script_dir"
 set -l qs_rc $status
