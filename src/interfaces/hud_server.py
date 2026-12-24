@@ -18,6 +18,9 @@ from src.brain import ConversationContext
 from src.desktop import HypruseClient, PermissionPolicy
 from src.mcp import McpClientHub, McpConfigError
 from src.memory import MemoryStore
+from src.scheduler import TaskScheduler, register_scheduler_tools
+from src.skills import DEFAULT_SKILL_DIRS, SkillRegistry, register_skill_tools
+from src.specialists import SpecialistDelegator, register_specialist_tools
 from src.runtime import (
     JarvisOrchestrator,
     RuntimeConfig,
@@ -291,6 +294,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         register_app_tools(registry, observer=obs, actions=act)
     register_environment_tools(registry, permission_policy=policy, secrets=secrets)
 
+    skill_dirs = list(DEFAULT_SKILL_DIRS)
+    if runtime_cfg.skills_dir:
+        skill_dirs.insert(0, (Path(runtime_cfg.skills_dir).expanduser(), "configured"))
+    skill_registry = SkillRegistry(search_dirs=skill_dirs)
+    register_skill_tools(registry, skill_registry)
+
     task_store: TaskStore | None = None
     try:
         task_store = TaskStore(runtime_cfg.tasks_db_path, secrets=secrets)
@@ -305,6 +314,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         memory_project=runtime_cfg.memory_project,
         memory_max_items=runtime_cfg.memory_max_context_items,
         memory_max_chars=runtime_cfg.memory_max_context_chars,
+        skill_registry=skill_registry,
         tool_selector=ToolSelector(registry, max_tools=runtime_cfg.max_tools_per_turn),
         max_steps=max(runtime_cfg.max_tool_steps, 12),
         secrets=secrets,
@@ -320,6 +330,43 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     register_task_tools(registry, task_runner)
     bridge.set_task_runner(task_runner)
+
+    delegator = SpecialistDelegator(
+        provider,
+        registry,
+        audit_store=audit_store,
+        secrets=secrets,
+        on_event=bridge.on_specialist_event,
+    )
+    register_specialist_tools(registry, delegator)
+    bridge.set_skill_registry(skill_registry)
+    bridge.set_delegator(delegator)
+
+    scheduler: TaskScheduler | None = None
+    if runtime_cfg.scheduler_enabled:
+        def _dispatch_scheduled(rec) -> tuple[bool, str, str | None]:
+            t = task_runner.submit(
+                rec.goal,
+                metadata={
+                    "schedule_id": rec.schedule_id,
+                    "schedule_name": rec.name,
+                    "permission_scope": rec.permission_scope,
+                },
+            )
+            return True, f"Submitted task {t.task_id}", t.task_id
+
+        try:
+            scheduler = TaskScheduler(
+                runtime_cfg.schedules_db_path,
+                dispatch_fn=_dispatch_scheduled,
+                audit_store=audit_store,
+                on_update=bridge.on_schedules_update,
+            )
+            register_scheduler_tools(registry, scheduler, default_timezone=runtime_cfg.timezone)
+            bridge.set_scheduler(scheduler)
+        except Exception as exc:
+            logger.warning("Scheduler unavailable (continuing without scheduled jobs): %s", exc)
+            scheduler = None
 
     mcp_hub: McpClientHub | None = None
     if not args.no_mcp and runtime_cfg.mcp_enabled and runtime_cfg.mcp_config_path.is_file():
@@ -345,6 +392,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if cleaned_up:
             return
         cleaned_up = True
+        if scheduler is not None:
+            try:
+                scheduler.stop()
+            except Exception as exc:
+                logger.warning("Scheduler shutdown warning: %s", exc)
         if mcp_hub is not None:
             try:
                 mcp_hub.shutdown(registry=registry)
@@ -407,6 +459,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                         v_listener.start(enabled=True)
         except Exception as exc:
             logger.warning("Voice initialization deferred: %s", exc)
+
+        if scheduler is not None:
+            scheduler.start()
 
         bound_path = server.start()
         print(

@@ -26,6 +26,7 @@ DEFAULT_MEMORY_DB_PATH = PROJECT_ROOT / "config" / "memory.db"
 DEFAULT_AUDIT_DB_PATH = PROJECT_ROOT / "config" / "audit.db"
 DEFAULT_MCP_CONFIG_PATH = PROJECT_ROOT / "config" / "mcp.json"
 DEFAULT_TASKS_DB_PATH = PROJECT_ROOT / "config" / "tasks.db"
+DEFAULT_SCHEDULES_DB_PATH = PROJECT_ROOT / "config" / "schedules.db"
 
 
 def _parse_bool(value: str | None, default: bool = False) -> bool:
@@ -109,6 +110,10 @@ class RuntimeConfig:
     task_timeout_seconds: float = 180.0
     max_concurrent_tasks: int = 3
     max_tools_per_turn: int = 24
+    scheduler_enabled: bool = True
+    schedules_db_path: Path = DEFAULT_SCHEDULES_DB_PATH
+    timezone: str = "UTC"
+    skills_dir: str = ""
 
     @classmethod
     def from_env(
@@ -160,6 +165,7 @@ class RuntimeConfig:
         audit_db_raw = merged.get("JARVIS_AUDIT_DB_PATH", "").strip()
         mcp_cfg_raw = merged.get("JARVIS_MCP_CONFIG_PATH", "").strip()
         tasks_db_raw = merged.get("JARVIS_TASKS_DB_PATH", "").strip()
+        schedules_db_raw = merged.get("JARVIS_SCHEDULES_DB_PATH", "").strip()
 
         return cls(
             provider=provider,
@@ -195,6 +201,10 @@ class RuntimeConfig:
             task_timeout_seconds=_parse_float(merged.get("JARVIS_TASK_TIMEOUT_SECONDS"), 180.0, minimum=5.0),
             max_concurrent_tasks=_parse_int(merged.get("JARVIS_MAX_CONCURRENT_TASKS"), 3, minimum=1),
             max_tools_per_turn=_parse_int(merged.get("JARVIS_MAX_TOOLS_PER_TURN"), 24, minimum=4),
+            scheduler_enabled=_parse_bool(merged.get("JARVIS_SCHEDULER_ENABLED"), default=True),
+            schedules_db_path=Path(schedules_db_raw) if schedules_db_raw else DEFAULT_SCHEDULES_DB_PATH,
+            timezone=(merged.get("JARVIS_TIMEZONE") or "UTC").strip(),
+            skills_dir=merged.get("JARVIS_SKILLS_DIR", "").strip(),
         )
 
     def safe_dict(self) -> dict[str, Any]:
@@ -231,6 +241,10 @@ class RuntimeConfig:
             "task_timeout_seconds": self.task_timeout_seconds,
             "max_concurrent_tasks": self.max_concurrent_tasks,
             "max_tools_per_turn": self.max_tools_per_turn,
+            "scheduler_enabled": self.scheduler_enabled,
+            "schedules_db_path": str(self.schedules_db_path),
+            "timezone": self.timezone,
+            "skills_dir": self.skills_dir or "<default>",
         }
 
 

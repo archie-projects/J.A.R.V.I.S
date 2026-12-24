@@ -153,6 +153,7 @@ class AgentLoop:
         memory_project: str | None = None,
         memory_max_items: int = 5,
         memory_max_chars: int = 800,
+        skill_registry: Any = None,
         tool_selector: ToolSelector | None = None,
         max_steps: int = 12,
         max_replans: int = 3,
@@ -168,6 +169,7 @@ class AgentLoop:
         self.memory_project = memory_project
         self.memory_max_items = max(0, int(memory_max_items))
         self.memory_max_chars = max(0, int(memory_max_chars))
+        self.skill_registry = skill_registry
         self.tool_selector = tool_selector or ToolSelector(registry, max_tools=max_tools_per_turn)
         self.max_steps = max(1, int(max_steps))
         self.max_replans = max(0, int(max_replans))
@@ -184,6 +186,16 @@ class AgentLoop:
     ) -> list[Message]:
         msgs = ctx.messages()
         insert_at = 1 if msgs and msgs[0].role == Role.SYSTEM else 0
+
+        if self.skill_registry is not None and hasattr(self.skill_registry, "index_summary"):
+            try:
+                skill_idx = self.skill_registry.index_summary()
+            except Exception as exc:
+                logger.warning("Skill index warning in AgentLoop: %s", exc)
+                skill_idx = ""
+            if skill_idx:
+                msgs.insert(insert_at, Message(role=Role.SYSTEM, content=skill_idx))
+                insert_at += 1
 
         if self.memory_store is not None and self.memory_max_items > 0:
             try:

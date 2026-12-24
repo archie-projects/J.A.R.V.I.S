@@ -49,7 +49,18 @@ project-src|src/runtime/tools.py|ToolRegistry allow-list and ToolExecutionResult
 project-src|src/runtime/dispatcher.py|Validated, timeout-guarded ToolDispatcher
 project-src|src/runtime/orchestrator.py|JarvisOrchestrator multi-step execution loop
 project-src|src/runtime/approval.py|Interactive terminal approval handler
-project-src|src/runtime/memory_tools.py|Explicit memory_search and memory_save tools
+project-src|src/runtime/memory_tools.py|Explicit memory_search, memory_save, and memory_correct tools
+project-src|src/skills/__init__.py|Milestone F dynamic SKILL.md registry exports
+project-src|src/skills/models.py|SkillMeta and SkillDocument models
+project-src|src/skills/parser.py|Safe YAML-subset SKILL.md frontmatter parser and risk warning detector
+project-src|src/skills/registry.py|SkillRegistry lazy loader, duplicate/error reporting, skill_* tools
+project-doc|skills/research-and-cite/SKILL.md|Sample declarative research and citation skill
+project-doc|skills/document-report/SKILL.md|Sample declarative document report skill
+project-src|src/specialists/__init__.py|Milestone F scoped specialist delegation exports
+project-src|src/specialists/models.py|SpecialistProfile and DelegationResult models
+project-src|src/specialists/delegator.py|SpecialistDelegator reusing AgentLoop with narrowed ToolRegistry and AuditStore
+project-src|src/scheduler/__init__.py|Milestone F persistent TaskScheduler exports
+project-src|src/scheduler/scheduler.py|SQLite TaskScheduler (once, interval, DST-safe 5-field cron, UNIQUE run_key)
 project-src|src/audit/__init__.py|SQLite audit subsystem exports
 project-src|src/audit/models.py|AuditStatus and AuditEntry models
 project-src|src/audit/redactor.py|Secret detection, Luhn/OTP/env redaction, payload sanitizer
@@ -148,6 +159,7 @@ project-src|tests/test_mcp_hub.py|Tests for Milestone A Universal MCP Client Hub
 project-src|tests/test_agent_c.py|Tests for Milestone C general agent loop, replan, parallel reads, async tasks, and E2E
 project-src|tests/test_web_research.py|Tests for Milestone D SSRF defenses, HTML extraction, DDG parsing, and web tools
 project-src|tests/test_milestone_e.py|Tests for Milestone E filesystem, documents, system info, command policy, and AgentLoop E2E
+project-src|tests/test_milestone_f.py|Tests for Milestone F dynamic skills, memory provenance, specialists, scheduler, and HUD IPC
 
 # Pre-existing workspace directories (not created in Phase A, preserved)
 preexisting-dir|bin|Pre-existing workspace directory

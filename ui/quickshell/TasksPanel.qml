@@ -141,4 +141,106 @@ ColumnLayout {
             }
         }
     }
+
+    Rectangle {
+        Layout.fillWidth: true
+        height: 1
+        color: Theme.borderSubtle
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 8
+        Text {
+            text: "SKILLS: " + (panel.client.skills ? panel.client.skills.length : 0)
+            color: Theme.cyan
+            font.family: Theme.fontMono
+            font.pixelSize: 9
+        }
+        Text {
+            text: "SPECIALISTS: " + (panel.client.specialists ? panel.client.specialists.length : 0)
+            color: Theme.textSecondary
+            font.family: Theme.fontMono
+            font.pixelSize: 9
+        }
+        Item { Layout.fillWidth: true }
+        Text {
+            text: "SCHEDULES"
+            color: Theme.textMuted
+            font.family: Theme.fontMono
+            font.pixelSize: 9
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: panel.client.refreshSchedules()
+            }
+        }
+    }
+
+    Text {
+        visible: !panel.client.schedules || panel.client.schedules.length === 0
+        Layout.fillWidth: true
+        text: "No scheduled jobs."
+        color: Theme.textMuted
+        font.family: Theme.fontSans
+        font.pixelSize: 10
+    }
+
+    ListView {
+        visible: panel.client.schedules && panel.client.schedules.length > 0
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.min(130, contentHeight)
+        clip: true
+        spacing: 5
+        model: panel.client.schedules
+        delegate: Rectangle {
+            required property var modelData
+            width: ListView.view.width
+            radius: 8
+            color: Theme.glassCard
+            border.color: Theme.borderSubtle
+            implicitHeight: sCol.implicitHeight + 10
+
+            ColumnLayout {
+                id: sCol
+                anchors.fill: parent
+                anchors.margins: 6
+                spacing: 2
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        text: modelData.name || modelData.schedule_id || ""
+                        color: Theme.textPrimary
+                        font.family: Theme.fontSans
+                        font.pixelSize: 10
+                        font.bold: true
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    Text {
+                        visible: modelData.status === "active"
+                        text: "CANCEL"
+                        color: Theme.warn
+                        font.family: Theme.fontMono
+                        font.pixelSize: 8
+                        font.bold: true
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: panel.client.cancelSchedule(modelData.schedule_id)
+                        }
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: (modelData.schedule_type || "") + " (" + (modelData.schedule_expr || "") + ") · " + (modelData.status || "") + (modelData.next_run_at ? " · next " + modelData.next_run_at.slice(0, 16) : "")
+                    color: Theme.textMuted
+                    font.family: Theme.fontMono
+                    font.pixelSize: 8
+                    elide: Text.ElideRight
+                }
+            }
+        }
+    }
 }

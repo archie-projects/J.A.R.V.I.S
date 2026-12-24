@@ -16,6 +16,9 @@ from src.brain import ConversationContext, ModelProvider, list_provider_presets,
 from src.desktop import HypruseClient, PermissionPolicy
 from src.mcp import McpClientHub, McpConfigError
 from src.memory import MemorySecurityError, MemoryStore
+from src.scheduler import TaskScheduler, register_scheduler_tools
+from src.skills import DEFAULT_SKILL_DIRS, SkillRegistry, register_skill_tools
+from src.specialists import SpecialistDelegator, register_specialist_tools
 from src.runtime import (
     JarvisOrchestrator,
     RuntimeConfig,
@@ -157,6 +160,12 @@ def build_orchestrator(
             logging.getLogger(__name__).warning("MCP config error: %s", exc)
             mcp_hub = None
 
+    skill_dirs = list(DEFAULT_SKILL_DIRS)
+    if config.skills_dir:
+        skill_dirs.insert(0, (Path(config.skills_dir).expanduser(), "configured"))
+    skill_registry = SkillRegistry(search_dirs=skill_dirs)
+    register_skill_tools(registry, skill_registry)
+
     context = ConversationContext(max_messages=config.max_history_messages)
     dispatcher = ToolDispatcher(
         registry,
@@ -177,6 +186,7 @@ def build_orchestrator(
         memory_project=config.memory_project,
         memory_max_items=config.memory_max_context_items,
         memory_max_chars=config.memory_max_context_chars,
+        skill_registry=skill_registry,
         tool_selector=ToolSelector(registry, max_tools=config.max_tools_per_turn),
         max_steps=max(config.max_tool_steps, 12),
         secrets=secrets,
@@ -191,6 +201,39 @@ def build_orchestrator(
         default_timeout_seconds=config.task_timeout_seconds,
     )
     register_task_tools(registry, task_runner)
+
+    delegator = SpecialistDelegator(
+        active_provider,
+        registry,
+        audit_store=audit_store,
+        secrets=secrets,
+    )
+    register_specialist_tools(registry, delegator)
+
+    scheduler: TaskScheduler | None = None
+    if config.scheduler_enabled:
+        def _dispatch_scheduled(rec) -> tuple[bool, str, str | None]:
+            t = task_runner.submit(
+                rec.goal,
+                metadata={
+                    "schedule_id": rec.schedule_id,
+                    "schedule_name": rec.name,
+                    "permission_scope": rec.permission_scope,
+                },
+            )
+            return True, f"Submitted task {t.task_id}", t.task_id
+
+        try:
+            scheduler = TaskScheduler(
+                config.schedules_db_path,
+                dispatch_fn=_dispatch_scheduled,
+                audit_store=audit_store,
+            )
+            register_scheduler_tools(registry, scheduler, default_timezone=config.timezone)
+        except (sqlite3.Error, OSError) as exc:
+            logging.getLogger(__name__).warning("Scheduler DB unavailable: %s", exc)
+            scheduler = None
+
     orchestrator = JarvisOrchestrator(
         active_provider,
         registry,
@@ -206,19 +249,24 @@ def build_orchestrator(
     orchestrator.mcp_hub = mcp_hub  # type: ignore[attr-defined]
     orchestrator.task_runner = task_runner  # type: ignore[attr-defined]
     orchestrator.task_store = task_store  # type: ignore[attr-defined]
+    orchestrator.skill_registry = skill_registry  # type: ignore[attr-defined]
+    orchestrator.delegator = delegator  # type: ignore[attr-defined]
+    orchestrator.scheduler = scheduler  # type: ignore[attr-defined]
     return orchestrator
 
 
 def _help_text() -> str:
     return (
         "Commands:\n"
-        "  /help     Show this help message\n"
-        "  /tools    List registered observe and action tools\n"
-        "  /tasks    List background tasks and status\n"
-        "  /cancel   Cancel active background task (or /cancel <id>)\n"
-        "  /config   Show active configuration (secrets redacted)\n"
-        "  /clear    Clear conversation history\n"
-        "  /exit     Quit J.A.R.V.I.S. (also /quit, exit, quit)"
+        "  /help       Show this help message\n"
+        "  /tools      List registered observe and action tools\n"
+        "  /skills     List discovered declarative SKILL.md playbooks\n"
+        "  /schedules  List persistent scheduled/recurring tasks\n"
+        "  /tasks      List background tasks and status\n"
+        "  /cancel     Cancel active background task (or /cancel <id>)\n"
+        "  /config     Show active configuration (secrets redacted)\n"
+        "  /clear      Clear conversation history\n"
+        "  /exit       Quit J.A.R.V.I.S. (also /quit, exit, quit)"
     )
 
 
@@ -266,6 +314,20 @@ def run_repl(
             act = orchestrator.registry.action_names()
             output_fn(f"Observe tools ({len(obs)}): {', '.join(obs) or 'none'}")
             output_fn(f"Action tools  ({len(act)}): {', '.join(act) or 'none'}")
+            continue
+        if cmd == "/skills":
+            sk = getattr(orchestrator, "skill_registry", None)
+            if sk is None:
+                output_fn("Skill registry unavailable.")
+            else:
+                output_fn(json.dumps([m.to_dict() for m in sk.list_skills()], indent=2))
+            continue
+        if cmd == "/schedules":
+            sch = getattr(orchestrator, "scheduler", None)
+            if sch is None:
+                output_fn("Scheduler unavailable.")
+            else:
+                output_fn(json.dumps([s.to_dict() for s in sch.list_schedules()], indent=2))
             continue
         if cmd == "/tasks":
             runner = getattr(orchestrator, "task_runner", None)
@@ -507,6 +569,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     mcp_hub = getattr(orchestrator, "mcp_hub", None)
     task_runner = getattr(orchestrator, "task_runner", None)
     task_store = getattr(orchestrator, "task_store", None)
+    scheduler = getattr(orchestrator, "scheduler", None)
     try:
         if args.once is not None:
             result = orchestrator.handle_user_message(args.once)
@@ -515,6 +578,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         return run_repl(orchestrator, config)
     finally:
+        if scheduler is not None:
+            scheduler.stop()
         if mcp_hub is not None:
             mcp_hub.shutdown(registry=orchestrator.registry)
         if task_runner is not None:

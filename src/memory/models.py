@@ -1,4 +1,4 @@
-"""Data models and exceptions for J.A.R.V.I.S. persistent memory."""
+"""Data models and exceptions for J.A.R.V.I.S. persistent memory (Milestone F upgraded)."""
 
 from __future__ import annotations
 
@@ -16,6 +16,20 @@ class MemoryCategory(str, Enum):
     DECISION = "decision"
     CONTEXT = "context"
     EXPLICIT = "explicit"
+    TASK_OUTCOME = "task_outcome"
+    ENVIRONMENT = "environment"
+    VERIFIED_KNOWLEDGE = "verified_knowledge"
+    TEMPORARY = "temporary"
+
+
+class MemoryProvenance(str, Enum):
+    """Distinguishes user-stated facts from model inferences and verified tool outputs."""
+
+    USER = "user"
+    TOOL_VERIFIED = "tool_verified"
+    TASK_OUTCOME = "task_outcome"
+    ASSISTANT_INFERRED = "assistant_inferred"
+    IMPORTED = "imported"
 
 
 class MemorySecurityError(ValueError):
@@ -38,6 +52,10 @@ class MemoryRecord:
     updated_at: str
     expires_at: str | None
     content_hash: str
+    provenance: str = MemoryProvenance.USER.value
+    verified: bool = False
+    superseded_by: int | None = None
+    superseded_at: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -49,6 +67,10 @@ class MemoryRecord:
             "importance": self.importance,
             "confidence": self.confidence,
             "source": self.source,
+            "provenance": self.provenance,
+            "verified": self.verified,
+            "superseded_by": self.superseded_by,
+            "superseded_at": self.superseded_at,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "expires_at": self.expires_at,

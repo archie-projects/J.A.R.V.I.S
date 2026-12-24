@@ -219,6 +219,9 @@ class HudBridgeService:
         wake_listener: WakeWordListener | None = None,
         pipecat_runtime: Any = None,
         task_runner: Any = None,
+        skill_registry: Any = None,
+        delegator: Any = None,
+        scheduler: Any = None,
         memory_store: MemoryStore | None = None,
         audit_store: AuditStore | None = None,
         approval_timeout_seconds: float = 120.0,
@@ -231,6 +234,9 @@ class HudBridgeService:
         self.wake_listener = wake_listener
         self.pipecat_runtime = pipecat_runtime
         self.task_runner = task_runner
+        self.skill_registry = skill_registry
+        self.delegator = delegator
+        self.scheduler = scheduler
         self.memory_store = memory_store or orchestrator.memory_store
         self.audit_store = audit_store or orchestrator.dispatcher.audit_store
         self.approval_timeout_seconds = max(1.0, float(approval_timeout_seconds))
@@ -255,6 +261,58 @@ class HudBridgeService:
         self.task_runner = runner
         if runner is not None and hasattr(runner, "set_update_callback"):
             runner.set_update_callback(self.on_task_update)
+
+    def set_skill_registry(self, skill_registry: Any) -> None:
+        self.skill_registry = skill_registry
+
+    def set_delegator(self, delegator: Any) -> None:
+        self.delegator = delegator
+        if delegator is not None and hasattr(delegator, "set_event_callback"):
+            delegator.set_event_callback(self.on_specialist_event)
+
+    def set_scheduler(self, scheduler: Any) -> None:
+        self.scheduler = scheduler
+
+    def on_schedules_update(self, schedules: list[dict[str, Any]]) -> None:
+        self._emit("schedules_updated", {"schedules": schedules})
+
+    def on_specialist_event(self, payload: dict[str, Any]) -> None:
+        ev = str(payload.get("event") or "updated")
+        spec = str(payload.get("specialist") or "specialist")
+        status = str(payload.get("status") or ev)
+        self._emit(
+            "specialist_updated",
+            {"event": payload, "specialists": self._safe_list_specialists()},
+        )
+        if ev == "finished":
+            self._add_activity(
+                f"Specialist {spec}: {status}",
+                "ok" if payload.get("ok") else "warn",
+            )
+
+    def _safe_list_schedules(self) -> list[dict[str, Any]]:
+        if self.scheduler is None:
+            return []
+        try:
+            return [s.to_dict() for s in self.scheduler.list_schedules()]
+        except Exception:
+            return []
+
+    def _safe_list_skills(self) -> list[dict[str, Any]]:
+        if self.skill_registry is None:
+            return []
+        try:
+            return [m.to_dict() for m in self.skill_registry.list_skills()]
+        except Exception:
+            return []
+
+    def _safe_list_specialists(self) -> list[dict[str, Any]]:
+        if self.delegator is None:
+            return []
+        try:
+            return list(self.delegator.list_profiles())
+        except Exception:
+            return []
 
     def on_task_update(self, task: Any) -> None:
         """Broadcast background agent task progress to connected HUD clients."""
@@ -548,6 +606,9 @@ class HudBridgeService:
             "memories": self._safe_list_memories(limit=25),
             "audit": self._safe_list_audit(limit=25),
             "tasks": self._safe_list_tasks(limit=20),
+            "schedules": self._safe_list_schedules(),
+            "skills": self._safe_list_skills(),
+            "specialists": self._safe_list_specialists(),
         }
 
     def _safe_list_memories(
@@ -762,6 +823,41 @@ class HudBridgeService:
             if task is None:
                 return {"type": "error", "error": "No previous task found to continue."}
             return {"type": "task_started", "task": task.brief()}
+
+        if mtype == "schedule_list":
+            return {"type": "schedules_updated", "schedules": self._safe_list_schedules()}
+
+        if mtype == "schedule_cancel":
+            if self.scheduler is None:
+                return {"type": "error", "error": "Scheduler is not initialized."}
+            sid = str(msg["schedule_id"]).strip()
+            cancelled = bool(self.scheduler.cancel(sid))
+            if not cancelled:
+                return {"type": "error", "error": f"Active schedule '{sid}' not found."}
+            self._add_activity(f"Cancelled schedule {sid}", "warn")
+            scheds = self._safe_list_schedules()
+            self._emit("schedules_updated", {"schedules": scheds})
+            return {"type": "schedule_cancelled", "schedule_id": sid, "schedules": scheds}
+
+        if mtype == "skill_list":
+            return {
+                "type": "skill_list",
+                "skills": self._safe_list_skills(),
+                "duplicates": list(getattr(self.skill_registry, "duplicates", ())),
+                "errors": list(getattr(self.skill_registry, "errors", ())),
+            }
+
+        if mtype == "specialist_list":
+            recent = (
+                self.delegator.recent_delegations(limit=10)
+                if self.delegator is not None and hasattr(self.delegator, "recent_delegations")
+                else []
+            )
+            return {
+                "type": "specialist_list",
+                "specialists": self._safe_list_specialists(),
+                "recent": recent,
+            }
 
         return {"type": "error", "error": f"Unhandled message type '{mtype}'."}
 

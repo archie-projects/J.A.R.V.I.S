@@ -32,6 +32,10 @@ CLIENT_MESSAGE_TYPES = frozenset({
     "task_start",
     "task_cancel",
     "task_continue",
+    "schedule_list",
+    "schedule_cancel",
+    "skill_list",
+    "specialist_list",
 })
 
 
@@ -111,3 +115,7 @@ def _validate_fields(msg_type: str, obj: dict[str, Any]) -> None:
     elif msg_type in ("task_status", "task_cancel", "task_continue"):
         if "task_id" in obj and obj["task_id"] is not None and not isinstance(obj["task_id"], str):
             raise ProtocolError(f"{msg_type} 'task_id' must be a string.")
+    elif msg_type == "schedule_cancel":
+        sid = obj.get("schedule_id")
+        if not isinstance(sid, str) or not sid.strip():
+            raise ProtocolError("schedule_cancel requires non-empty string 'schedule_id'.")

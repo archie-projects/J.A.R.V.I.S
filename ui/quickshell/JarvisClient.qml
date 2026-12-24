@@ -35,6 +35,9 @@ Item {
     property var memories: []
     property var auditEvents: []
     property var tasks: []
+    property var schedules: []
+    property var skills: []
+    property var specialists: []
 
     property int reconnectDelayMs: 1000
     property int _reqSeq: 0
@@ -100,6 +103,15 @@ Item {
         send("task_cancel", taskId ? { task_id: taskId } : {});
     }
 
+    function refreshSchedules() {
+        send("schedule_list", {});
+    }
+
+    function cancelSchedule(scheduleId) {
+        if (!scheduleId) return;
+        send("schedule_cancel", { schedule_id: scheduleId });
+    }
+
     function _handleMessage(line) {
         let msg;
         try {
@@ -119,6 +131,9 @@ Item {
             root.memories = msg.memories || [];
             root.auditEvents = msg.audit || [];
             root.tasks = msg.tasks || [];
+            root.schedules = msg.schedules || [];
+            root.skills = msg.skills || [];
+            root.specialists = msg.specialists || [];
             if (msg.voice) {
                 root.voiceState = msg.voice.voice_state || "idle";
                 root.voiceDetail = msg.voice.detail || "";
@@ -184,6 +199,17 @@ Item {
         case "task_started":
         case "task_cancelled":
             root.refreshTasks();
+            break;
+        case "schedules_updated":
+        case "schedule_cancelled":
+            if (msg.schedules) root.schedules = msg.schedules;
+            break;
+        case "skill_list":
+            if (msg.skills) root.skills = msg.skills;
+            break;
+        case "specialist_list":
+        case "specialist_updated":
+            if (msg.specialists) root.specialists = msg.specialists;
             break;
         case "hud_visibility":
             root.hudVisibilityRequested(!!msg.visible);
