@@ -85,6 +85,18 @@ project-src|src/web/security.py|SSRF-safe public HTTP/HTTPS URL validator blocki
 project-src|src/web/extractor.py|Stdlib HTML readable-text, heading, and link extractor
 project-src|src/web/research.py|web_search (DuckDuckGo HTML), web_fetch, and scoped web_save_report
 project-src|src/runtime/web_tools.py|Registers web_search, web_fetch, and web_save_report into ToolRegistry
+project-src|src/runtime/env_tools.py|Registers Milestone E fs_*, doc_*, sys_*, and exec_* tools
+project-src|src/files/__init__.py|Filesystem intelligence exports
+project-src|src/files/policy.py|FilesystemPolicy boundary, symlink-escape, and secret-file protection
+project-src|src/files/ops.py|Verified filesystem ops (list, search, read, stat, mkdir, write, edit, copy, move, delete, diff, duplicates)
+project-src|src/documents/__init__.py|Document intelligence exports
+project-src|src/documents/worker.py|Isolated tools/docs worker (pypdf, python-docx, openpyxl)
+project-src|src/documents/ops.py|Policy-gated PDF, DOCX, XLSX, CSV, and mixed-format doc compare bridge
+project-src|src/system/__init__.py|Read-only Linux system awareness exports
+project-src|src/system/inspector.py|OS, kernel, CPU, RAM, GPU, storage, processes, network, audio, display, apps inspection
+project-src|src/exec/__init__.py|Structured command and Python execution exports
+project-src|src/exec/policy.py|Risk classifier (read_only, mutating, high_risk, deny; detects operators/paths/priv-esc)
+project-src|src/exec/runner.py|Bounded process-group command and Python runner (not a container sandbox)
 project-ui|ui/quickshell/TasksPanel.qml|Compact HUD panel showing live background tasks, progress, approvals, cancel
 project-src|src/interfaces/__init__.py|Interface exports
 project-src|src/interfaces/cli.py|Interactive terminal chat CLI
@@ -135,6 +147,7 @@ project-src|tests/test_app_registry.py|Tests for Phase G1 Application Registry, 
 project-src|tests/test_mcp_hub.py|Tests for Milestone A Universal MCP Client Hub, real stdio server, policy, and isolation
 project-src|tests/test_agent_c.py|Tests for Milestone C general agent loop, replan, parallel reads, async tasks, and E2E
 project-src|tests/test_web_research.py|Tests for Milestone D SSRF defenses, HTML extraction, DDG parsing, and web tools
+project-src|tests/test_milestone_e.py|Tests for Milestone E filesystem, documents, system info, command policy, and AgentLoop E2E
 
 # Pre-existing workspace directories (not created in Phase A, preserved)
 preexisting-dir|bin|Pre-existing workspace directory

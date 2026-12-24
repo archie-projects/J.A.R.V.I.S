@@ -26,6 +26,7 @@ from src.runtime import (
     make_terminal_approval_handler,
     register_app_tools,
     register_desktop_tools,
+    register_environment_tools,
     register_memory_tools,
     register_web_tools,
 )
@@ -139,6 +140,7 @@ def build_orchestrator(
         )
 
     register_web_tools(registry, secrets=secrets)
+    register_environment_tools(registry, permission_policy=policy, secrets=secrets)
 
     mcp_hub: McpClientHub | None = None
     use_mcp = config.mcp_enabled if register_mcp is None else register_mcp

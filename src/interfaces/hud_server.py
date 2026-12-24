@@ -27,6 +27,7 @@ from src.runtime import (
     load_dotenv,
     register_app_tools,
     register_desktop_tools,
+    register_environment_tools,
     register_memory_tools,
     register_web_tools,
 )
@@ -288,6 +289,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         client = HypruseClient(binary=runtime_cfg.hypruse_bin)
         obs, act = register_desktop_tools(registry, client=client, policy=policy)
         register_app_tools(registry, observer=obs, actions=act)
+    register_environment_tools(registry, permission_policy=policy, secrets=secrets)
 
     task_store: TaskStore | None = None
     try:
