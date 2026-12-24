@@ -16,6 +16,13 @@ import threading
 import time
 from typing import Callable
 
+from .audio_io import (
+    StderrDrainer,
+    make_parent_death_preexec,
+    pcm_s16le_peak,
+    read_exact_bytes,
+    resolve_pipewire_input_target,
+)
 from .models import AudioDeviceError
 from .vad import pcm_s16le_rms
 from .wake_word import WakeWordEngine
@@ -125,15 +132,45 @@ def build_pipewire_transport(
             super().__init__(params)
             self._mic_enabled = threading.Event()
             self._stop_event = threading.Event()
+            self._proc_lock = threading.Lock()
             self._thread: threading.Thread | None = None
             self._proc: subprocess.Popen[bytes] | None = None
+            self._stderr_drainer: StderrDrainer | None = None
             self._loop: asyncio.AbstractEventLoop | None = None
             self._last_amp_ts = 0.0
             self.startup_latency_ms: float | None = None
+            self.selected_device: str = ""
+            self.last_rms: float = 0.0
+            self.last_peak: float = 0.0
+            self.last_wake_score: float = 0.0
+            self.last_error: str = ""
+            self.frames_read: int = 0
 
         @property
         def mic_enabled(self) -> bool:
             return self._mic_enabled.is_set() and not self._stop_event.is_set()
+
+        @property
+        def capture_pid(self) -> int | None:
+            proc = self._proc
+            if proc is not None and proc.poll() is None:
+                return proc.pid
+            return None
+
+        def diagnostics(self) -> dict[str, object]:
+            return {
+                "selected_device": self.selected_device or input_device or "<unset>",
+                "capture_active": self.capture_pid is not None,
+                "capture_pid": self.capture_pid,
+                "conversation_open": gate.is_open,
+                "last_rms": round(self.last_rms, 5),
+                "last_peak": round(self.last_peak, 5),
+                "last_wake_score": round(self.last_wake_score, 4),
+                "frames_read": self.frames_read,
+                "startup_latency_ms": round(self.startup_latency_ms, 1) if self.startup_latency_ms is not None else None,
+                "last_error": self.last_error,
+                "stderr_tail": self._stderr_drainer.tail(5) if self._stderr_drainer else [],
+            }
 
         async def setup(self, setup: FrameProcessorSetup) -> None:
             await super().setup(setup)
@@ -168,12 +205,17 @@ def build_pipewire_transport(
                 self._mic_enabled.clear()
                 self._terminate_proc()
                 gate.close_gate("mic_disabled")
+                self.last_rms = 0.0
+                self.last_peak = 0.0
                 if on_amplitude is not None:
                     on_amplitude(0.0)
 
         def _terminate_proc(self) -> None:
-            proc = self._proc
-            self._proc = None
+            with self._proc_lock:
+                proc = self._proc
+                drainer = self._stderr_drainer
+                self._proc = None
+                self._stderr_drainer = None
             if proc is None:
                 return
             if proc.poll() is None:
@@ -182,6 +224,12 @@ def build_pipewire_transport(
                     proc.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+                    try:
+                        proc.wait(timeout=0.5)
+                    except subprocess.TimeoutExpired:
+                        pass
+            if drainer is not None:
+                drainer.join(timeout=0.4)
             for stream in (proc.stdout, proc.stderr):
                 if stream is not None:
                     try:
@@ -201,6 +249,8 @@ def build_pipewire_transport(
         def _open_pw_record(self) -> subprocess.Popen[bytes]:
             if shutil.which("pw-record") is None:
                 raise AudioDeviceError("pw-record not found (PipeWire tools required).")
+            target = resolve_pipewire_input_target(input_device)
+            self.selected_device = target
             cmd = [
                 "pw-record",
                 "--format", "s16",
@@ -208,13 +258,35 @@ def build_pipewire_transport(
                 "--channels", str(channels),
                 "--latency", "40ms",
             ]
-            if input_device:
-                cmd.extend(["--target", input_device])
+            if target:
+                cmd.extend(["--target", target])
             cmd.append("-")
             t0 = time.monotonic()
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                preexec_fn=make_parent_death_preexec(),
+            )
             self.startup_latency_ms = (time.monotonic() - t0) * 1000.0
+            with self._proc_lock:
+                self._proc = proc
+                self._stderr_drainer = StderrDrainer(proc.stderr, name="jarvis-pw-record-stderr")
+            self.last_error = ""
+            logger.info("PipeWire capture started (pid=%d, target=%s)", proc.pid, target or "<default>")
             return proc
+
+        def _score_wake(self, frame_bytes: bytes) -> bool:
+            if wake_engine is None:
+                return False
+            if hasattr(wake_engine, "score_frame"):
+                score = float(wake_engine.score_frame(frame_bytes))
+                self.last_wake_score = score
+                threshold = float(getattr(wake_engine, "threshold", 0.5))
+                return score >= threshold
+            triggered = bool(wake_engine.detect_frame(frame_bytes))
+            self.last_wake_score = 1.0 if triggered else 0.0
+            return triggered
 
         def _capture_loop(self) -> None:
             reconnect_delay = 1.0
@@ -223,13 +295,15 @@ def build_pipewire_transport(
                     self._stop_event.wait(0.08)
                     continue
 
+                # Ensure strictly one capture subprocess exists at any time.
+                self._terminate_proc()
                 try:
                     proc = self._open_pw_record()
-                    self._proc = proc
                     reconnect_delay = 1.0
                 except (AudioDeviceError, OSError) as exc:
+                    self.last_error = str(exc)
                     if on_mic_error is not None:
-                        on_mic_error(str(exc))
+                        on_mic_error(self.last_error)
                     self._stop_event.wait(reconnect_delay)
                     reconnect_delay = min(8.0, reconnect_delay * 1.5)
                     continue
@@ -237,11 +311,19 @@ def build_pipewire_transport(
                 try:
                     while not self._stop_event.is_set() and self._mic_enabled.is_set():
                         assert proc.stdout is not None
-                        frame_bytes = proc.stdout.read(PIPEWIRE_WAKE_BYTES)
+                        frame_bytes = read_exact_bytes(proc.stdout, PIPEWIRE_WAKE_BYTES)
                         if not frame_bytes:
-                            raise AudioDeviceError("PipeWire capture stream ended.")
+                            rc = proc.poll()
+                            err_tail = self._stderr_drainer.last_line() if self._stderr_drainer else ""
+                            raise AudioDeviceError(
+                                f"PipeWire capture stream ended (rc={rc}){f': {err_tail}' if err_tail else ''}."
+                            )
 
-                        self._emit_amp(pcm_s16le_rms(frame_bytes))
+                        self.frames_read += 1
+                        rms = pcm_s16le_rms(frame_bytes)
+                        self.last_rms = rms
+                        self.last_peak = pcm_s16le_peak(frame_bytes)
+                        self._emit_amp(rms)
 
                         if gate.is_open:
                             # Conversation active: forward directly into Pipecat pipeline.
@@ -261,15 +343,16 @@ def build_pipewire_transport(
                                 )
                         elif wake_engine is not None:
                             # Wake-wait mode: local-only detection; zero audio leaves device.
-                            if wake_engine.detect_frame(frame_bytes):
+                            if self._score_wake(frame_bytes):
                                 wake_engine.reset()
                                 gate.open_gate(f"wake:{wake_engine.wake_phrase}")
                 except (AudioDeviceError, OSError) as exc:
                     if self._stop_event.is_set() or not self._mic_enabled.is_set():
                         continue
+                    self.last_error = str(exc)
                     logger.warning("PipeWire mic error (%s); reconnecting in %.1fs", exc, reconnect_delay)
                     if on_mic_error is not None:
-                        on_mic_error(str(exc))
+                        on_mic_error(self.last_error)
                     self._terminate_proc()
                     self._stop_event.wait(reconnect_delay)
                     reconnect_delay = min(8.0, reconnect_delay * 1.5)
@@ -304,6 +387,7 @@ def build_pipewire_transport(
                     stdin=subprocess.PIPE,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
+                    preexec_fn=make_parent_death_preexec(),
                 )
                 return self._proc
 
@@ -366,7 +450,6 @@ def build_pipewire_transport(
                 audio_in_enabled=True,
                 audio_in_sample_rate=input_sample_rate,
                 audio_in_channels=channels,
-                vad_analyzer=vad_analyzer,
             )
             self._out_params = TransportParams(
                 audio_out_enabled=True,

@@ -104,3 +104,69 @@ def resolve_device(devices: list[AudioDevice], selector: str) -> AudioDevice | N
         if needle in dev.name.lower():
             return dev
     return None
+
+
+_VIRTUAL_SOURCE_MARKERS = (
+    ".monitor",
+    "easyeffects",
+    "echo_cancel",
+    "echo-cancel",
+    "null_source",
+    "virtual",
+    "loopback",
+)
+
+
+def is_virtual_source(device: AudioDevice) -> bool:
+    """Return True for monitor or virtual/processing sources such as EasyEffects."""
+    if device.is_monitor:
+        return True
+    lower = device.name.lower()
+    return any(marker in lower for marker in _VIRTUAL_SOURCE_MARKERS)
+
+
+def _is_physical_input(device: AudioDevice) -> bool:
+    if is_virtual_source(device):
+        return False
+    lower = device.name.lower()
+    return lower.startswith(("alsa_input.", "bluez_input.")) or not device.is_monitor
+
+
+def select_physical_input_device(
+    devices: list[AudioDevice],
+    selector: str = "",
+) -> AudioDevice | None:
+    """Select an input device, strongly preferring physical microphones when unset.
+
+    Always returns the `AudioDevice` whose stable `.name` should be passed to
+    `pw-record --target <name>` (never a fragile numeric PipeWire ID).
+    When `selector` is explicitly provided, returns that exact match or `None`
+    rather than silently switching to another device.
+    """
+    if selector and selector.strip():
+        return resolve_device(devices, selector)
+
+    # 1. Default source if it is genuinely physical (non-monitor, non-virtual).
+    for dev in devices:
+        if dev.is_default and not is_virtual_source(dev):
+            return dev
+
+    # 2. Prefer real ALSA / Bluetooth input sources over virtual sources.
+    for dev in devices:
+        lower = dev.name.lower()
+        if not is_virtual_source(dev) and lower.startswith(("alsa_input.", "bluez_input.")):
+            return dev
+
+    # 3. Any non-virtual non-monitor source.
+    for dev in devices:
+        if _is_physical_input(dev):
+            return dev
+
+    # 4. Last resort: explicit default or first available non-monitor source.
+    for dev in devices:
+        if dev.is_default and not dev.is_monitor:
+            return dev
+    for dev in devices:
+        if not dev.is_monitor:
+            return dev
+    return None

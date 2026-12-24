@@ -232,6 +232,23 @@ class PipecatVoiceRuntime:
             self._thread = None
         self._emit_state("idle", "Stopped")
 
+    def diagnostics(self) -> dict[str, Any]:
+        if self._transport is not None and hasattr(self._transport.input(), "diagnostics"):
+            return dict(self._transport.input().diagnostics())
+        return {
+            "selected_device": self.config.input_device or "<unstarted>",
+            "capture_active": False,
+            "capture_pid": None,
+            "conversation_open": self.gate.is_open,
+            "last_rms": 0.0,
+            "last_peak": 0.0,
+            "last_wake_score": 0.0,
+            "frames_read": 0,
+            "startup_latency_ms": None,
+            "last_error": self._start_error or "",
+            "stderr_tail": [],
+        }
+
     def status_dict(self) -> dict[str, Any]:
         return {
             "engine": "pipecat",
@@ -242,6 +259,7 @@ class PipecatVoiceRuntime:
             "modes": dict(self._modes),
             "last_latency_ms": self._last_latency_ms,
             "error": self._start_error,
+            "diagnostics": self.diagnostics(),
         }
 
     def _run_loop(self, enable_mic: bool) -> None:

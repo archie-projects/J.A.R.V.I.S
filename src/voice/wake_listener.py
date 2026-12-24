@@ -62,6 +62,25 @@ class WakeWordListener:
         self._active_input: AudioInputStream | None = None
         self._last_trigger_ts = 0.0
         self._last_amp_ts = 0.0
+        self._last_rms = 0.0
+        self._last_wake_score = 0.0
+        self._last_error = ""
+
+    def diagnostics(self) -> dict[str, object]:
+        inp_diag = (
+            self._active_input.diagnostics()
+            if self._active_input is not None and hasattr(self._active_input, "diagnostics")
+            else {}
+        )
+        return {
+            "selected_device": inp_diag.get("selected_device", "<inactive>"),
+            "capture_active": bool(inp_diag.get("capture_active", False)),
+            "capture_pid": inp_diag.get("capture_pid"),
+            "last_rms": round(self._last_rms, 5),
+            "last_wake_score": round(self._last_wake_score, 4),
+            "last_error": self._last_error or str(inp_diag.get("last_error", "")),
+            "stderr_tail": inp_diag.get("stderr_tail", []),
+        }
 
     @property
     def is_running(self) -> bool:
@@ -188,13 +207,22 @@ class WakeWordListener:
                     if not frame:
                         raise AudioDeviceError("Audio stream ended (device disconnected?).")
 
-                    self._emit_amplitude(pcm_s16le_rms(frame))
+                    rms = pcm_s16le_rms(frame)
+                    self._last_rms = rms
+                    self._emit_amplitude(rms)
 
                     now = time.monotonic()
                     if now - self._last_trigger_ts < self.cooldown_seconds:
                         continue
 
-                    if self.wake_engine.detect_frame(frame):
+                    if hasattr(self.wake_engine, "score_frame"):
+                        score = float(self.wake_engine.score_frame(frame))
+                        self._last_wake_score = score
+                        triggered = score >= float(getattr(self.wake_engine, "threshold", 0.5))
+                    else:
+                        triggered = bool(self.wake_engine.detect_frame(frame))
+                        self._last_wake_score = 1.0 if triggered else 0.0
+                    if triggered:
                         self._run_session_turn(f"Wake word '{self.wake_engine.wake_phrase}' detected")
                         break
             except (AudioDeviceError, VoiceError, OSError) as exc:

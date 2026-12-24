@@ -7,8 +7,19 @@ from .audio_io import (
     MockAudioPlayer,
     PipeWireAudioInput,
     PipeWireAudioPlayer,
+    StderrDrainer,
+    make_parent_death_preexec,
+    pcm_s16le_peak,
+    read_exact_bytes,
+    resolve_pipewire_input_target,
 )
-from .devices import list_audio_devices, parse_pactl_short, resolve_device
+from .devices import (
+    is_virtual_source,
+    list_audio_devices,
+    parse_pactl_short,
+    resolve_device,
+    select_physical_input_device,
+)
 from .models import (
     CANDIDATE_MODELS,
     AudioDevice,
@@ -76,6 +87,7 @@ __all__ = [
     "PiperTtsAdapter",
     "PushToTalkTrigger",
     "SileroVadAdapter",
+    "StderrDrainer",
     "SttEngine",
     "SynthesisResult",
     "Transcript",
@@ -95,9 +107,15 @@ __all__ = [
     "WakeWordEngine",
     "WakeWordListener",
     "WhisperCppAdapter",
+    "is_virtual_source",
     "list_audio_devices",
+    "make_parent_death_preexec",
     "parse_pactl_short",
+    "pcm_s16le_peak",
     "pcm_s16le_rms",
     "pcm_to_wav_bytes",
+    "read_exact_bytes",
     "resolve_device",
+    "resolve_pipewire_input_target",
+    "select_physical_input_device",
 ]
