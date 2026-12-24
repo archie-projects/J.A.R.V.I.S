@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import logging
 import os
 import signal
+import sys
 import threading
 from pathlib import Path
 from typing import Sequence
@@ -24,7 +26,14 @@ from src.runtime import (
     register_desktop_tools,
     register_memory_tools,
 )
-from src.ui import HudBridgeService, HudSocketServer, default_socket_path
+from src.ui import (
+    AlreadyRunningError,
+    HudBridgeService,
+    HudInstanceLock,
+    HudSocketServer,
+    default_socket_path,
+    probe_existing_server,
+)
 from src.voice import (
     ElevenLabsTtsAdapter,
     EnergyVad,
@@ -199,6 +208,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     merged_env = dict(load_dotenv(env_path))
     merged_env.update(os.environ)
 
+    # Enforce single-instance ownership BEFORE loading models, opening DBs, or touching audio.
+    sock_path = Path(args.socket) if args.socket else default_socket_path()
+    instance_lock = HudInstanceLock(sock_path)
+    try:
+        instance_lock.acquire()
+    except AlreadyRunningError as exc:
+        print(f"Error: {exc}", file=sys.stderr, flush=True)
+        return 1
+
+    alive = probe_existing_server(sock_path, timeout=0.35)
+    if alive is not None:
+        instance_lock.release()
+        pid = alive.get("server_pid", "unknown")
+        print(
+            f"Error: Another live J.A.R.V.I.S. HUD server (pid={pid}) already listens on {sock_path}.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 1
+
     runtime_cfg = RuntimeConfig.from_env(
         env=merged_env,
         env_file=None,
@@ -252,28 +281,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         client = HypruseClient(binary=runtime_cfg.hypruse_bin)
         register_desktop_tools(registry, client=client, policy=policy)
 
-    try:
-        pc_runtime = _build_pipecat_runtime(
-            merged_env, registry, dispatcher, memory_store, runtime_cfg, bridge
-        )
-        if pc_runtime is not None:
-            bridge.pipecat_runtime = pc_runtime
-            if args.enable_mic:
-                pc_runtime.start(enable_mic=True)
-        else:
-            v_session, v_listener = _build_live_voice(voice_cfg, orchestrator, bridge)
-            if v_session is not None and v_listener is not None:
-                bridge.voice_session = v_session
-                bridge.wake_listener = v_listener
-                if args.enable_mic:
-                    v_listener.start(enabled=True)
-    except Exception as exc:
-        logger.warning("Voice initialization deferred: %s", exc)
+    server = HudSocketServer(bridge, socket_path=sock_path, instance_lock=instance_lock)
+    cleaned_up = False
 
-    sock_path = Path(args.socket) if args.socket else default_socket_path()
-    server = HudSocketServer(bridge, socket_path=sock_path)
-    bound_path = server.start()
-    print(f"J.A.R.V.I.S. HUD IPC server listening on {bound_path} (mode 0600)", flush=True)
+    def _cleanup() -> None:
+        nonlocal cleaned_up
+        if cleaned_up:
+            return
+        cleaned_up = True
+        if bridge.pipecat_runtime is not None:
+            try:
+                bridge.pipecat_runtime.shutdown()
+            except Exception as exc:
+                logger.warning("Pipecat shutdown warning: %s", exc)
+        if bridge.wake_listener is not None:
+            try:
+                bridge.wake_listener.shutdown()
+            except Exception as exc:
+                logger.warning("Wake listener shutdown warning: %s", exc)
+        try:
+            server.stop()
+        finally:
+            instance_lock.release()
+
+    atexit.register(_cleanup)
 
     stop_event = threading.Event()
 
@@ -284,14 +315,37 @@ def main(argv: Sequence[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, _on_signal)
 
     try:
+        try:
+            pc_runtime = _build_pipecat_runtime(
+                merged_env, registry, dispatcher, memory_store, runtime_cfg, bridge
+            )
+            if pc_runtime is not None:
+                bridge.pipecat_runtime = pc_runtime
+                if args.enable_mic:
+                    pc_runtime.start(enable_mic=True)
+            else:
+                v_session, v_listener = _build_live_voice(voice_cfg, orchestrator, bridge)
+                if v_session is not None and v_listener is not None:
+                    bridge.voice_session = v_session
+                    bridge.wake_listener = v_listener
+                    if args.enable_mic:
+                        v_listener.start(enabled=True)
+        except Exception as exc:
+            logger.warning("Voice initialization deferred: %s", exc)
+
+        bound_path = server.start()
+        print(
+            f"J.A.R.V.I.S. HUD IPC server (pid={os.getpid()}) listening on {bound_path} (mode 0600)",
+            flush=True,
+        )
+
         while not stop_event.is_set():
             stop_event.wait(0.25)
+    except AlreadyRunningError as exc:
+        print(f"Error: {exc}", file=sys.stderr, flush=True)
+        return 1
     finally:
-        if bridge.pipecat_runtime is not None:
-            bridge.pipecat_runtime.shutdown()
-        if bridge.wake_listener is not None:
-            bridge.wake_listener.shutdown()
-        server.stop()
+        _cleanup()
         print("J.A.R.V.I.S. HUD IPC server stopped.", flush=True)
     return 0
 

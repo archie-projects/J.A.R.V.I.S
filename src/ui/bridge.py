@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import fcntl
+import json
 import logging
 import os
 import socket
@@ -46,6 +48,126 @@ def default_socket_path() -> Path:
     if runtime_dir and Path(runtime_dir).is_dir():
         return Path(runtime_dir) / "jarvis-hud.sock"
     return PROJECT_ROOT / "config" / "jarvis-hud.sock"
+
+
+class AlreadyRunningError(RuntimeError):
+    """Raised when another live J.A.R.V.I.S. HUD server already owns the socket."""
+
+
+def _read_lock_metadata(lock_path: Path) -> dict[str, Any]:
+    try:
+        raw = lock_path.read_text(encoding="utf-8").strip()
+        if not raw:
+            return {}
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def probe_existing_server(socket_path: str | Path, *, timeout: float = 0.5) -> dict[str, Any] | None:
+    """Return `pong` payload if a live server accepts connections on `socket_path`, else None."""
+    path = Path(socket_path)
+    if not path.exists() or path.is_symlink():
+        return None
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(str(path))
+            sock.sendall(encode_message("ping", request_id="probe"))
+            buf = bytearray()
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                try:
+                    chunk = sock.recv(4096)
+                except socket.timeout:
+                    break
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                while b"\n" in buf:
+                    line, _, rest = buf.partition(b"\n")
+                    buf = bytearray(rest)
+                    try:
+                        msg = json.loads(line.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        continue
+                    if msg.get("type") == "pong":
+                        return msg
+            return {"type": "alive"}
+    except OSError:
+        return None
+
+
+class HudInstanceLock:
+    """OS-level advisory lock (`fcntl.flock`) enforcing one live HUD server per socket.
+
+    Lockfiles are intentionally NOT unlinked on release so concurrent launchers
+    always contend on the exact same inode.
+    """
+
+    def __init__(self, socket_path: str | Path) -> None:
+        self.socket_path = Path(socket_path)
+        self.lock_path = self.socket_path.with_name(f"{self.socket_path.name}.lock")
+        self._fd: int | None = None
+
+    @property
+    def held(self) -> bool:
+        return self._fd is not None
+
+    def acquire(self) -> None:
+        if self._fd is not None:
+            return
+        if self.lock_path.is_symlink():
+            raise RuntimeError(f"Refusing to lock over symlink: {self.lock_path}")
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_CREAT | os.O_RDWR
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(str(self.lock_path), flags, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            os.close(fd)
+            meta = _read_lock_metadata(self.lock_path)
+            owner_pid = meta.get("pid", "unknown")
+            raise AlreadyRunningError(
+                f"Another J.A.R.V.I.S. HUD server (pid={owner_pid}) already owns "
+                f"{self.socket_path}. Refusing to overwrite its socket."
+            ) from exc
+        except Exception:
+            os.close(fd)
+            raise
+
+        self._fd = fd
+        meta = json.dumps(
+            {"pid": os.getpid(), "socket": str(self.socket_path), "started_at": time.time()}
+        ).encode("utf-8")
+        try:
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, meta)
+        except OSError:
+            pass
+
+    def release(self) -> None:
+        fd = self._fd
+        self._fd = None
+        if fd is None:
+            return
+        try:
+            os.ftruncate(fd, 0)
+        except OSError:
+            pass
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 def _risk_level(category: ActionCategory) -> str:
@@ -304,6 +426,7 @@ class HudBridgeService:
         if self.pipecat_runtime is not None:
             st = self.pipecat_runtime.status_dict()
             modes = st.get("modes") or {}
+            diag = st.get("diagnostics") if isinstance(st.get("diagnostics"), dict) else {}
             notes: list[str] = []
             if st.get("error"):
                 notes.append(str(st["error"]))
@@ -318,6 +441,7 @@ class HudBridgeService:
                 "mic_enabled": bool(st.get("mic_enabled")),
                 "wake_active": bool(st.get("wake_active")),
                 "last_latency_ms": st.get("last_latency_ms"),
+                "diagnostics": diag,
                 "ready": True,
                 "notes": notes,
             }
@@ -335,6 +459,11 @@ class HudBridgeService:
             and self.wake_listener.mic_enabled
             and self.voice_config.wake_word_engine == "openwakeword"
         )
+        diag = (
+            self.wake_listener.diagnostics()
+            if self.wake_listener is not None and hasattr(self.wake_listener, "diagnostics")
+            else {}
+        )
         return {
             "voice_state": self._voice_state,
             "detail": self._voice_detail,
@@ -344,8 +473,28 @@ class HudBridgeService:
             "last_transcript": self._last_transcript,
             "mic_enabled": mic_on,
             "wake_active": wake_on,
+            "diagnostics": diag,
             "ready": self.voice_session is not None and self.voice_config.stt_engine != "mock",
             "notes": missing_notes,
+        }
+
+    def voice_diagnostics(self) -> dict[str, Any]:
+        """Return safe read-only voice & capture diagnostics for IPC inspection."""
+        status = self.voice_status()
+        return {
+            "server_pid": os.getpid(),
+            "assistant_state": self._assistant_state,
+            "voice_state": status.get("voice_state"),
+            "engine": status.get("engine", "legacy"),
+            "stt_engine": status.get("stt_engine"),
+            "tts_engine": status.get("tts_engine"),
+            "wake_word_engine": status.get("wake_word_engine"),
+            "mic_enabled": status.get("mic_enabled"),
+            "wake_active": status.get("wake_active"),
+            "ready": status.get("ready"),
+            "last_latency_ms": status.get("last_latency_ms"),
+            "notes": status.get("notes", []),
+            "capture": status.get("diagnostics", {}),
         }
 
     def snapshot(self) -> dict[str, Any]:
@@ -357,6 +506,7 @@ class HudBridgeService:
             hud_visible = self._hud_visible
         return {
             "connected": True,
+            "server_pid": os.getpid(),
             "assistant_state": assistant_state,
             "hud_visible": hud_visible,
             "provider": self.orchestrator.provider.name,
@@ -414,10 +564,13 @@ class HudBridgeService:
         """Handle one validated client IPC command and return a response payload."""
         mtype = msg["type"]
         if mtype == "ping":
-            return {"type": "pong", "ts": time.time()}
+            return {"type": "pong", "ts": time.time(), "server_pid": os.getpid()}
 
         if mtype == "get_state":
             return {"type": "state_snapshot", **self.snapshot()}
+
+        if mtype == "get_voice_diagnostics":
+            return {"type": "voice_diagnostics", **self.voice_diagnostics()}
 
         if mtype == "hud_toggle":
             with self._lock:
@@ -650,9 +803,13 @@ class HudSocketServer:
         self,
         service: HudBridgeService,
         socket_path: str | Path | None = None,
+        instance_lock: HudInstanceLock | None = None,
     ) -> None:
         self.service = service
         self.socket_path = Path(socket_path) if socket_path else default_socket_path()
+        self._lock = instance_lock or HudInstanceLock(self.socket_path)
+        self._owns_lock = False
+        self._owns_socket = False
         self._server_sock: socket.socket | None = None
         self._clients_lock = threading.Lock()
         self._clients: set[socket.socket] = set()
@@ -664,19 +821,44 @@ class HudSocketServer:
         if self.socket_path.is_symlink():
             raise RuntimeError(f"Refusing to bind Unix socket over symlink: {self.socket_path}")
         self.socket_path.parent.mkdir(parents=True, exist_ok=True)
+
+        # Acquire OS-level exclusive lock BEFORE touching any socket file.
+        if not self._lock.held:
+            self._lock.acquire()
+            self._owns_lock = True
+
+        # Defensive check against an older pre-lock server still bound to the socket.
         if self.socket_path.exists():
-            self.socket_path.unlink()
+            alive = probe_existing_server(self.socket_path, timeout=0.35)
+            if alive is not None:
+                if self._owns_lock:
+                    self._lock.release()
+                    self._owns_lock = False
+                pid = alive.get("server_pid", "unknown")
+                raise AlreadyRunningError(
+                    f"Another live J.A.R.V.I.S. HUD server (pid={pid}) already listens on "
+                    f"{self.socket_path}. Refusing to unlink or overwrite it."
+                )
+            # Only unlink after confirming the lock is ours and the socket is genuinely stale.
+            self.socket_path.unlink(missing_ok=True)
 
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         old_umask = os.umask(0o177)
         try:
             sock.bind(str(self.socket_path))
+        except Exception:
+            sock.close()
+            if self._owns_lock:
+                self._lock.release()
+                self._owns_lock = False
+            raise
         finally:
             os.umask(old_umask)
         os.chmod(self.socket_path, 0o600)
         sock.listen(MAX_CLIENTS)
         sock.settimeout(0.25)
 
+        self._owns_socket = True
         self._server_sock = sock
         self._stop_event.clear()
         self._accept_thread = threading.Thread(target=self._accept_loop, name="jarvis-hud-accept", daemon=True)
@@ -703,8 +885,12 @@ class HudSocketServer:
         if self._accept_thread is not None:
             self._accept_thread.join(timeout=1.5)
             self._accept_thread = None
-        if self.socket_path.exists() and not self.socket_path.is_symlink():
+        if self._owns_socket and self.socket_path.exists() and not self.socket_path.is_symlink():
             self.socket_path.unlink(missing_ok=True)
+        self._owns_socket = False
+        if self._owns_lock:
+            self._lock.release()
+            self._owns_lock = False
 
     def broadcast(self, msg_type: str, payload: dict[str, Any]) -> None:
         try:

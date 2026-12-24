@@ -13,6 +13,7 @@ MAX_MESSAGE_BYTES = 65_536
 CLIENT_MESSAGE_TYPES = frozenset({
     "ping",
     "get_state",
+    "get_voice_diagnostics",
     "send_message",
     "interrupt",
     "voice_start",
