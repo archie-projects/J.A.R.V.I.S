@@ -32,12 +32,72 @@ from src.voice import (
     OpenWakeWordAdapter,
     PipeWireAudioInput,
     PipeWireAudioPlayer,
+    PipecatVoiceConfig,
     PiperTtsAdapter,
     PushToTalkTrigger,
     VoiceConfig,
     VoiceSession,
     WakeWordListener,
 )
+
+
+def _build_pipecat_runtime(
+    merged_env: dict[str, str],
+    registry: ToolRegistry,
+    dispatcher: ToolDispatcher,
+    memory_store: MemoryStore | None,
+    runtime_cfg: RuntimeConfig,
+    bridge: HudBridgeService,
+):
+    """Build PipecatVoiceRuntime when pipecat is installed and not disabled."""
+    mode = (merged_env.get("JARVIS_VOICE_RUNTIME") or "pipecat").strip().lower()
+    if mode in ("legacy", "off", "none"):
+        return None
+    try:
+        import pipecat  # noqa: F401
+    except ImportError:
+        return None
+
+    from src.voice.pipecat_runtime import PipecatVoiceRuntime
+
+    pc_cfg = PipecatVoiceConfig.from_env(merged_env)
+    mem_ctx = ""
+    if memory_store is not None:
+        try:
+            records = memory_store.list_memories(limit=runtime_cfg.memory_max_context_items)
+            mem_ctx = "\n".join(f"- {r.content}" for r in records)[: runtime_cfg.memory_max_context_chars]
+        except Exception:
+            mem_ctx = ""
+
+    def _on_tool_event(ev: str, payload: dict[str, object]) -> None:
+        tool_name = str(payload.get("tool") or "")
+        if ev == "tool_start":
+            bridge._add_activity(f"Tool: {tool_name}", "info")
+        elif ev == "tool_result":
+            ok = bool(payload.get("ok"))
+            bridge._add_activity(
+                f"Tool {tool_name}: {'ok' if ok else 'refused/failed'}",
+                "ok" if ok else "warn",
+            )
+            bridge._emit("audit_updated", {"audit": bridge._safe_list_audit(limit=25)})
+
+    def _on_error(err: str) -> None:
+        bridge._emit("error", {"error": err})
+        bridge._add_activity("Voice pipeline error", "error")
+
+    return PipecatVoiceRuntime(
+        config=pc_cfg,
+        registry=registry,
+        dispatcher=dispatcher,
+        memory_context=mem_ctx,
+        on_state=bridge.on_pipecat_state,
+        on_amplitude=bridge.on_amplitude,
+        on_partial_transcript=bridge.on_partial_transcript,
+        on_final_transcript=bridge.on_final_transcript,
+        on_assistant_text=bridge.on_assistant_voice_text,
+        on_tool_event=_on_tool_event,
+        on_error=_on_error,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -193,12 +253,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         register_desktop_tools(registry, client=client, policy=policy)
 
     try:
-        v_session, v_listener = _build_live_voice(voice_cfg, orchestrator, bridge)
-        if v_session is not None and v_listener is not None:
-            bridge.voice_session = v_session
-            bridge.wake_listener = v_listener
+        pc_runtime = _build_pipecat_runtime(
+            merged_env, registry, dispatcher, memory_store, runtime_cfg, bridge
+        )
+        if pc_runtime is not None:
+            bridge.pipecat_runtime = pc_runtime
             if args.enable_mic:
-                v_listener.start(enabled=True)
+                pc_runtime.start(enable_mic=True)
+        else:
+            v_session, v_listener = _build_live_voice(voice_cfg, orchestrator, bridge)
+            if v_session is not None and v_listener is not None:
+                bridge.voice_session = v_session
+                bridge.wake_listener = v_listener
+                if args.enable_mic:
+                    v_listener.start(enabled=True)
     except Exception as exc:
         logger.warning("Voice initialization deferred: %s", exc)
 
@@ -219,6 +287,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         while not stop_event.is_set():
             stop_event.wait(0.25)
     finally:
+        if bridge.pipecat_runtime is not None:
+            bridge.pipecat_runtime.shutdown()
         if bridge.wake_listener is not None:
             bridge.wake_listener.shutdown()
         server.stop()

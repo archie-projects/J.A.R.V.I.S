@@ -139,5 +139,6 @@ Backed by **Hypruse `0.17.0`** isolated in `~/Documents/J.A.R.V.I.S/tools/hyprus
 | **F1** | Reliable cloud providers (NVIDIA Nemotron & OpenRouter presets, retries, backoff, fallback) | **Complete** |
 | **F2** | Persistent memory (`src/memory/`) + SQLite append-only action audit (`src/audit/`) | **Complete** |
 | **F3 & F3.1** | Floating 3D energy-sphere orb + frosted glass Quickshell HUD (`ui/quickshell/` + `src/ui/` Unix IPC) | **Complete** |
-| **F4.1** | NVIDIA Nemotron verified config + isolated Python `3.12` hybrid wake-word voice (`WakeWordListener`, Faster-Whisper `base.en`, Piper, openWakeWord, sentence-chunked interruptible TTS) | **Complete (live NVIDIA API awaits user key in `.env`)** |
+| **F4.1** | NVIDIA Nemotron verified config + isolated Python `3.12` hybrid wake-word voice | **Complete** |
+| **F5** | Upstream Pipecat `1.15.0` voice pipeline (`NvidiaSTTService` / `NvidiaLLMService` / `NvidiaTTSService` + `MoonshineSTTService` / `KokoroTTSService` fallback + single-mic `WakeGateController` + `ToolDispatcher` bridge) | **Complete (automated + live component verified; interactive human mic test ready)** |
 | **Later** | Browser automation, file/document reader, email integration, optional local LLM fallback | Planned |

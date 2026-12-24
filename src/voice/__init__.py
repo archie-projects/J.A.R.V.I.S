@@ -21,6 +21,16 @@ from .models import (
     VoiceModelError,
     VoiceState,
 )
+from .pipecat_config import (
+    DEFAULT_NVIDIA_ASR_FUNCTION_ID,
+    DEFAULT_NVIDIA_LLM_MODEL,
+    DEFAULT_NVIDIA_TTS_FUNCTION_ID,
+    DEFAULT_NVIDIA_TTS_VOICE,
+    PIPELINE_AUDIO_IN_SAMPLE_RATE,
+    PIPELINE_AUDIO_OUT_SAMPLE_RATE,
+    PipecatVoiceConfig,
+)
+from .pipewire_transport import WakeGateController
 from .session import VoiceSession, VoiceTurnOutcome
 from .stt import FasterWhisperAdapter, MockSttEngine, SttEngine, WhisperCppAdapter, pcm_to_wav_bytes
 from .tts import (
@@ -45,6 +55,10 @@ __all__ = [
     "AudioInputStream",
     "AudioPlayer",
     "CANDIDATE_MODELS",
+    "DEFAULT_NVIDIA_ASR_FUNCTION_ID",
+    "DEFAULT_NVIDIA_LLM_MODEL",
+    "DEFAULT_NVIDIA_TTS_FUNCTION_ID",
+    "DEFAULT_NVIDIA_TTS_VOICE",
     "ElevenLabsTtsAdapter",
     "EnergyVad",
     "FasterWhisperAdapter",
@@ -54,8 +68,11 @@ __all__ = [
     "MockSttEngine",
     "MockTtsEngine",
     "OpenWakeWordAdapter",
+    "PIPELINE_AUDIO_IN_SAMPLE_RATE",
+    "PIPELINE_AUDIO_OUT_SAMPLE_RATE",
     "PipeWireAudioInput",
     "PipeWireAudioPlayer",
+    "PipecatVoiceConfig",
     "PiperTtsAdapter",
     "PushToTalkTrigger",
     "SileroVadAdapter",
@@ -74,6 +91,7 @@ __all__ = [
     "VoiceTurnOutcome",
     "WAKE_FRAME_BYTES",
     "WAKE_FRAME_SAMPLES",
+    "WakeGateController",
     "WakeWordEngine",
     "WakeWordListener",
     "WhisperCppAdapter",

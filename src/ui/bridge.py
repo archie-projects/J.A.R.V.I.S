@@ -95,6 +95,7 @@ class HudBridgeService:
         voice_config: VoiceConfig | None = None,
         voice_session: VoiceSession | None = None,
         wake_listener: WakeWordListener | None = None,
+        pipecat_runtime: Any = None,
         memory_store: MemoryStore | None = None,
         audit_store: AuditStore | None = None,
         approval_timeout_seconds: float = 120.0,
@@ -105,6 +106,7 @@ class HudBridgeService:
         self.voice_config = voice_config or VoiceConfig()
         self.voice_session = voice_session
         self.wake_listener = wake_listener
+        self.pipecat_runtime = pipecat_runtime
         self.memory_store = memory_store or orchestrator.memory_store
         self.audit_store = audit_store or orchestrator.dispatcher.audit_store
         self.approval_timeout_seconds = max(1.0, float(approval_timeout_seconds))
@@ -175,6 +177,48 @@ class HudBridgeService:
     def on_amplitude(self, level: float) -> None:
         """Broadcast throttled microphone/TTS amplitude (0.0..1.0) to the Orb & HUD."""
         self._emit("amplitude", {"level": round(max(0.0, min(1.0, float(level))), 3)})
+
+    def on_pipecat_state(self, state: str, detail: str = "") -> None:
+        """Receive live state updates from PipecatVoiceRuntime."""
+        mic_on = self.pipecat_runtime.mic_enabled if self.pipecat_runtime is not None else False
+        wake_on = self.pipecat_runtime.wake_active if self.pipecat_runtime is not None else False
+        with self._lock:
+            self._voice_state = state
+            self._voice_detail = detail
+        self._emit(
+            "voice_state",
+            {
+                "voice_state": state,
+                "detail": detail,
+                "mic_enabled": mic_on,
+                "wake_active": wake_on,
+            },
+        )
+        self._set_assistant_state(state, detail)
+
+    def on_partial_transcript(self, text: str) -> None:
+        """Emit live interim transcript while the user is still speaking."""
+        with self._lock:
+            self._last_transcript = text
+        self._emit("transcript", {"text": text, "partial": True})
+
+    def on_final_transcript(self, text: str) -> None:
+        """Append finalized user speech transcript to HUD conversation."""
+        with self._lock:
+            self._last_transcript = text
+            self._conversation.append({"role": "user", "text": text, "source": "voice"})
+        self._emit("transcript", {"text": text, "partial": False})
+        self._emit("chat_append", {"role": "user", "text": text, "source": "voice"})
+
+    def on_assistant_voice_text(self, text: str) -> None:
+        """Append streamed assistant reply text to HUD conversation."""
+        with self._lock:
+            self._conversation.append({"role": "assistant", "text": text, "source": "voice"})
+        self._emit(
+            "chat_append",
+            {"role": "assistant", "text": text, "source": "voice"},
+        )
+        self._emit("audit_updated", {"audit": self._safe_list_audit(limit=25)})
 
     def on_voice_turn(self, transcript: str, reply: str) -> None:
         """Append completed wake-word/voice turn to HUD conversation."""
@@ -257,6 +301,27 @@ class HudBridgeService:
             self._add_activity(f"Denied {len(items)} pending approval(s): {reason}", "warn")
 
     def voice_status(self) -> dict[str, Any]:
+        if self.pipecat_runtime is not None:
+            st = self.pipecat_runtime.status_dict()
+            modes = st.get("modes") or {}
+            notes: list[str] = []
+            if st.get("error"):
+                notes.append(str(st["error"]))
+            return {
+                "engine": "pipecat",
+                "voice_state": self._voice_state,
+                "detail": self._voice_detail,
+                "stt_engine": modes.get("stt", "auto"),
+                "tts_engine": modes.get("tts", "auto"),
+                "wake_word_engine": "openwakeword" if self.pipecat_runtime.config.wake_enabled else "ptt",
+                "last_transcript": self._last_transcript,
+                "mic_enabled": bool(st.get("mic_enabled")),
+                "wake_active": bool(st.get("wake_active")),
+                "last_latency_ms": st.get("last_latency_ms"),
+                "ready": True,
+                "notes": notes,
+            }
+
         missing_notes: list[str] = []
         if self.voice_config.stt_engine == "mock":
             missing_notes.append("STT is in mock mode (set JARVIS_STT_ENGINE=faster_whisper).")
@@ -374,14 +439,18 @@ class HudBridgeService:
 
         if mtype == "interrupt":
             self._cancel_requested.set()
-            if self.voice_session is not None:
+            if self.pipecat_runtime is not None:
+                self.pipecat_runtime.interrupt()
+            elif self.voice_session is not None:
                 self.voice_session.interrupt()
             self._set_assistant_state("idle", "Interrupted")
             self._add_activity("Operation interrupted by user", "warn")
             return {"type": "ok", "interrupted": True}
 
         if mtype == "voice_stop_speaking":
-            if self.voice_session is not None:
+            if self.pipecat_runtime is not None:
+                self.pipecat_runtime.interrupt()
+            elif self.voice_session is not None:
                 self.voice_session.interrupt()
             self._set_assistant_state("idle", "Speech stopped")
             return {"type": "ok", "stopped": True}
@@ -390,6 +459,9 @@ class HudBridgeService:
             return self._handle_voice_trigger(mtype)
 
         if mtype == "voice_stop":
+            if self.pipecat_runtime is not None:
+                self.pipecat_runtime.set_mic_enabled(False)
+                return {"type": "ok", "voice_state": "idle", "mic_enabled": False}
             if self.wake_listener is not None:
                 self.wake_listener.pause()
             if self.voice_session is not None:
@@ -465,6 +537,18 @@ class HudBridgeService:
         return {"type": "error", "error": f"Unhandled message type '{mtype}'."}
 
     def _handle_voice_trigger(self, trigger_type: str) -> dict[str, Any]:
+        if self.pipecat_runtime is not None:
+            if trigger_type == "voice_start":
+                ok = self.pipecat_runtime.start(enable_mic=True)
+                if not ok:
+                    err = self.pipecat_runtime.status_dict().get("error") or "Pipecat startup failed."
+                    return {"type": "error", "error": str(err)}
+                self._add_activity("Microphone enabled (Pipecat wake standby)", "ok")
+                return {"type": "ok", "voice_triggered": trigger_type, "mic_enabled": True}
+            self.pipecat_runtime.trigger_ptt()
+            self._add_activity("Push-to-talk triggered (Pipecat)", "info")
+            return {"type": "ok", "voice_triggered": trigger_type, "mic_enabled": True}
+
         if self.voice_session is None:
             note = (
                 "Voice hardware session is not attached because STT/TTS are set to 'mock'. "
