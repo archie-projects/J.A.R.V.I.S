@@ -82,12 +82,28 @@ Installed with `uv pip install` against the pre-existing `uv`-managed Python `3.
 | `scipy` | `1.18.1` | Signal processing dependency for openWakeWord |
 | `huggingface-hub` | `2.8.0` | Model download utility (cache in `cache/hf/`) |
 
+### Phase F5 Upstream Pipecat Stack (added in `tools/voice/`)
+
+Pinned to match `NVIDIA-AI-Blueprints/nemotron-voice-agent v2.4.0`:
+
+| Package | Version | Purpose |
+| :--- | :--- | :--- |
+| `pipecat-ai[nvidia,silero,openai,moonshine,kokoro,local]` | `1.15.0` | Upstream streaming voice pipeline, Silero VAD, turn detection, interruptions, latency observer |
+| `nvidia-riva-client` | `2.29.0` | gRPC client for Nemotron ASR Streaming & Magpie TTS |
+| `moonshine-voice` | `0.1.6` | Local CPU streaming STT (`small-streaming`, MIT English) |
+| `kokoro-onnx` | `0.6.1` | Local natural ONNX TTS (`kokoro-v1.0.onnx`, 0 MB VRAM) |
+| `openai` | `3.76.1` | Streaming LLM client used by `NvidiaLLMService` |
+| `pyaudio` | `0.2.14` | PortAudio binding (headers & `libportaudio.so.2` already present on system) |
+| `protobuf` | `6.33.6` | Pinned for `nvidia-riva-client` & Blueprint compatibility |
+
 ### Downloaded Local Voice Models (`~/Documents/J.A.R.V.I.S/models/`, git-ignored)
 
 | Path | Size | Purpose |
 | :--- | :--- | :--- |
-| `models/whisper/base.en/` | `141 MB` | Faster-Whisper `base.en` INT8 STT (`Systran/faster-whisper-base.en`) |
-| `models/piper/en_US-lessac-medium.onnx{,.json}` | `61 MB` | Piper English medium voice (`rhasspy/piper-voices` v1.0.0) |
+| `models/moonshine/` | `138 MB` | Moonshine `small-streaming-en` (Phase F5 local STT fallback) |
+| `models/kokoro/{kokoro-v1.0.onnx,voices-v1.0.bin}` | `338 MB` | Kokoro v1.0 ONNX natural voices (Phase F5 local TTS fallback, default `bm_george`) |
+| `models/whisper/base.en/` | `141 MB` | Faster-Whisper `base.en` INT8 STT (retained legacy fallback) |
+| `models/piper/en_US-lessac-medium.onnx{,.json}` | `61 MB` | Piper English medium voice (retained legacy fallback) |
 | `models/openwakeword/{hey_jarvis_v0.1,melspectrogram,embedding_model}.onnx` | `3.6 MB` | Bundled openWakeWord `0.4.0` ONNX models copied into `models/` |
 
 ## Optional / Future Phase Dependencies (Not Yet Installed)
