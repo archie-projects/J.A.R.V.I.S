@@ -1,5 +1,6 @@
 """J.A.R.V.I.S. core runtime configuration, tool registry, dispatcher, and orchestrator."""
 
+from .app_tools import register_app_tools
 from .approval import APPROVAL_PROMPT, always_deny_approval_handler, make_terminal_approval_handler
 from .config import RuntimeConfig, build_provider, load_dotenv
 from .desktop_tools import register_desktop_tools
@@ -21,6 +22,7 @@ __all__ = [
     "build_provider",
     "load_dotenv",
     "make_terminal_approval_handler",
+    "register_app_tools",
     "register_desktop_tools",
     "register_memory_tools",
 ]

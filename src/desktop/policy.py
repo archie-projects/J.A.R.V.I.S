@@ -60,6 +60,9 @@ _PROTECTED_PATH_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Standard executable locations for ordinary desktop applications launched by full path.
+_STANDARD_APP_BIN_RE = re.compile(r"^/usr/(?:local/)?bin/[^/\s]+$")
+
 # Sensitive UI control labels (approximate heuristic; can be overridden via category_hint).
 _PURCHASE_LABEL_RE = re.compile(
     r"\b(buy now|place order|complete purchase|confirm payment|pay now|checkout|subscribe|charge card)\b",
@@ -202,8 +205,10 @@ class PermissionPolicy:
                 "Refusing empty launch command.",
             )
 
-        exe = os.path.basename(str(command[0])).lower()
+        exe_raw = str(command[0])
+        exe = os.path.basename(exe_raw).lower()
         joined = " ".join(str(part) for part in command)
+        args_joined = " ".join(str(part) for part in command[1:])
 
         if exe in _PRIVILEGE_ESCALATION_BINS:
             return PolicyOutcome(
@@ -212,7 +217,14 @@ class PermissionPolicy:
                 f"Launching privilege-escalation tool '{exe}' is denied.",
             )
 
-        if exe in _SYSTEM_CHANGE_BINS or _PROTECTED_PATH_RE.search(joined):
+        is_standard_bin = (
+            exe_raw == os.path.normpath(exe_raw)
+            and bool(_STANDARD_APP_BIN_RE.match(exe_raw))
+        )
+        protected_exe = not is_standard_bin and bool(_PROTECTED_PATH_RE.search(exe_raw))
+        protected_args = bool(args_joined and _PROTECTED_PATH_RE.search(args_joined))
+
+        if exe in _SYSTEM_CHANGE_BINS or protected_exe or protected_args:
             return PolicyOutcome(
                 PolicyDecision.REQUIRE_APPROVAL,
                 ActionCategory.SYSTEM_CHANGE,

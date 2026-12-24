@@ -23,6 +23,7 @@ from src.runtime import (
     ToolRegistry,
     build_provider,
     load_dotenv,
+    register_app_tools,
     register_desktop_tools,
     register_memory_tools,
 )
@@ -280,7 +281,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.no_desktop_tools:
         policy = PermissionPolicy(approval_handler=bridge.make_approval_handler())
         client = HypruseClient(binary=runtime_cfg.hypruse_bin)
-        register_desktop_tools(registry, client=client, policy=policy)
+        obs, act = register_desktop_tools(registry, client=client, policy=policy)
+        register_app_tools(registry, observer=obs, actions=act)
 
     server = HudSocketServer(bridge, socket_path=sock_path, instance_lock=instance_lock)
     cleaned_up = False

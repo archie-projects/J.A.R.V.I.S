@@ -22,6 +22,7 @@ from src.runtime import (
     always_deny_approval_handler,
     build_provider,
     make_terminal_approval_handler,
+    register_app_tools,
     register_desktop_tools,
     register_memory_tools,
 )
@@ -122,7 +123,8 @@ def build_orchestrator(
         )
         policy = PermissionPolicy(approval_handler=approval_handler)
         client = HypruseClient(binary=config.hypruse_bin)
-        register_desktop_tools(registry, client=client, policy=policy)
+        obs, act = register_desktop_tools(registry, client=client, policy=policy)
+        register_app_tools(registry, observer=obs, actions=act)
 
     if memory_store is not None:
         register_memory_tools(
