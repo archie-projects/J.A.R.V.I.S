@@ -38,8 +38,13 @@ if test -x "$project_root/tools/voice/bin/python"
     set py_bin "$project_root/tools/voice/bin/python"
 end
 
+set -l mic_flag --enable-mic
+if contains -- --no-mic $argv
+    set mic_flag
+end
+
 echo "Starting J.A.R.V.I.S. HUD IPC server on $sock_path (using $py_bin) ..."
-$py_bin -m src.interfaces.hud_server --socket "$sock_path" $argv &
+$py_bin -m src.interfaces.hud_server --socket "$sock_path" $mic_flag $argv &
 set -g __jarvis_server_pid $last_pid
 
 function __jarvis_cleanup --on-process-exit $fish_pid

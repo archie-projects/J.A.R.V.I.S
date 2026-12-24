@@ -193,6 +193,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--env-file", default=None, help="Optional .env path.")
     parser.add_argument("--no-desktop-tools", action="store_true", help="Disable Hypruse desktop tools.")
     parser.add_argument("--enable-mic", action="store_true", help="Explicitly enable microphone/wake-word on launch.")
+    parser.add_argument("--no-mic", action="store_true", help="Keep microphone disabled on launch (overrides --enable-mic).")
     parser.add_argument("--debug", action="store_true", help="Enable debug logging.")
     return parser
 
@@ -309,6 +310,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     stop_event = threading.Event()
 
     def _on_signal(_signum: int, _frame: object) -> None:
+        if bridge.pipecat_runtime is not None and hasattr(bridge.pipecat_runtime, "request_stop"):
+            bridge.pipecat_runtime.request_stop()
+        if bridge.wake_listener is not None:
+            bridge.wake_listener._stop_event.set()
+            bridge.wake_listener._enabled_event.clear()
         stop_event.set()
 
     signal.signal(signal.SIGINT, _on_signal)
@@ -321,14 +327,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             if pc_runtime is not None:
                 bridge.pipecat_runtime = pc_runtime
-                if args.enable_mic:
+                if args.enable_mic and not args.no_mic:
                     pc_runtime.start(enable_mic=True)
             else:
                 v_session, v_listener = _build_live_voice(voice_cfg, orchestrator, bridge)
                 if v_session is not None and v_listener is not None:
                     bridge.voice_session = v_session
                     bridge.wake_listener = v_listener
-                    if args.enable_mic:
+                    if args.enable_mic and not args.no_mic:
                         v_listener.start(enabled=True)
         except Exception as exc:
             logger.warning("Voice initialization deferred: %s", exc)

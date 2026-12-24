@@ -210,6 +210,7 @@ class PipeWireAudioInput:
             self.selected_device = target
             cmd = [
                 "pw-record",
+                "--raw",
                 "--format", "s16",
                 "--rate", str(self.sample_rate),
                 "--channels", str(self.channels),
@@ -223,6 +224,7 @@ class PipeWireAudioInput:
                     cmd,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
+                    start_new_session=True,
                     preexec_fn=make_parent_death_preexec(),
                 )
             except OSError as exc:

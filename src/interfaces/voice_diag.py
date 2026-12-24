@@ -23,12 +23,21 @@ from src.voice.devices import is_virtual_source, list_audio_devices, select_phys
 from src.voice.models import AudioDeviceError
 
 
+def _is_pw_record_process(comm: str, args: str) -> bool:
+    if comm == "pw-record":
+        return True
+    tokens = args.split()
+    if not tokens:
+        return False
+    return os.path.basename(tokens[0]) == "pw-record"
+
+
 def _list_jarvis_processes() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     hud_procs: list[dict[str, Any]] = []
     rec_procs: list[dict[str, Any]] = []
     try:
         proc = subprocess.run(
-            ["ps", "-eo", "pid,ppid,etime,pcpu,rss,args"],
+            ["ps", "-eo", "pid,ppid,etime,pcpu,rss,comm,args"],
             capture_output=True,
             text=True,
             timeout=5.0,
@@ -42,10 +51,10 @@ def _list_jarvis_processes() -> tuple[list[dict[str, Any]], list[dict[str, Any]]
 
     my_pid = os.getpid()
     for line in proc.stdout.splitlines()[1:]:
-        parts = line.strip().split(None, 5)
-        if len(parts) < 6:
+        parts = line.strip().split(None, 6)
+        if len(parts) < 7:
             continue
-        pid_s, ppid_s, etime, pcpu, rss_s, args = parts
+        pid_s, ppid_s, etime, pcpu, rss_s, comm, args = parts
         try:
             pid = int(pid_s)
             ppid = int(ppid_s)
@@ -56,7 +65,7 @@ def _list_jarvis_processes() -> tuple[list[dict[str, Any]], list[dict[str, Any]]
             continue
         if "src.interfaces.hud_server" in args:
             hud_procs.append({"pid": pid, "ppid": ppid, "etime": etime, "cpu": pcpu, "rss_mb": rss_mb, "cmd": args})
-        elif "pw-record" in args:
+        elif _is_pw_record_process(comm, args):
             rec_procs.append({"pid": pid, "ppid": ppid, "etime": etime, "cpu": pcpu, "rss_mb": rss_mb, "cmd": args})
     return hud_procs, rec_procs
 

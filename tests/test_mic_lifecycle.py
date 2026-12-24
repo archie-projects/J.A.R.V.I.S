@@ -19,7 +19,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.brain import MockProvider  # noqa: E402
-from src.interfaces.voice_diag import evaluate_warnings  # noqa: E402
+from src.interfaces.voice_diag import _is_pw_record_process, evaluate_warnings  # noqa: E402
 from src.runtime import JarvisOrchestrator, ToolRegistry  # noqa: E402
 from src.ui import (  # noqa: E402
     AlreadyRunningError,
@@ -270,6 +270,209 @@ class TestVoiceDiagnosticsEvaluator(unittest.TestCase):
         self.assertIn("not the socket owner", joined)
         self.assertIn("capture_active=false", joined)
         self.assertIn("easyeffects_source", joined)
+
+    def test_is_pw_record_process_matches_executable_not_shell_text(self) -> None:
+        self.assertTrue(_is_pw_record_process("pw-record", "pw-record --raw --format s16 -"))
+        self.assertTrue(_is_pw_record_process("pw-cat", "/usr/bin/pw-record --raw -"))
+        self.assertFalse(
+            _is_pw_record_process(
+                "bash",
+                "bash -c python3 -c \"cmd=['pw-record', '--raw']\"",
+            )
+        )
+
+
+class TestRawAudioAndShutdownRace(unittest.TestCase):
+    def test_raw_flag_present_on_all_three_pipewire_commands(self) -> None:
+        captured_cmds: list[tuple[list[str], dict]] = []
+
+        class _FakeProc:
+            def __init__(self, cmd: list[str], **kwargs: object) -> None:
+                captured_cmds.append((list(cmd), dict(kwargs)))
+                self.pid = 9999
+                self.stdout = io.BytesIO(b"")
+                self.stderr = io.BytesIO(b"")
+                self.stdin = io.BytesIO()
+
+            def poll(self) -> int | None:
+                return None
+
+            def terminate(self) -> None:
+                pass
+
+            def wait(self, timeout: float | None = None) -> int:
+                return 0
+
+        # 1. PipeWireAudioInput.start()
+        with (
+            patch("src.voice.audio_io.shutil.which", return_value="/usr/bin/pw-record"),
+            patch("src.voice.audio_io.resolve_pipewire_input_target", return_value="alsa_input.test"),
+            patch("src.voice.audio_io.subprocess.Popen", side_effect=_FakeProc),
+        ):
+            inp = PipeWireAudioInput(device="alsa_input.test")
+            inp.start()
+            inp.stop()
+
+        # 2. PipeWireWakeInputTransport._open_pw_record() & 3. PipeWireStreamingOutputTransport._ensure_player()
+        try:
+            import pipecat  # noqa: F401
+        except ImportError:
+            # Verify at least PipeWireAudioInput under system Python without pipecat.
+            self.assertEqual(len(captured_cmds), 1)
+            self.assertIn("--raw", captured_cmds[0][0])
+            self.assertTrue(captured_cmds[0][1].get("start_new_session"))
+            return
+
+        from src.voice.pipewire_transport import WakeGateController, build_pipewire_transport
+
+        transport = build_pipewire_transport(wake_engine=None, gate=WakeGateController())
+        with (
+            patch("src.voice.pipewire_transport.shutil.which", return_value="/usr/bin/pw-record"),
+            patch("src.voice.pipewire_transport.resolve_pipewire_input_target", return_value="alsa_input.test"),
+            patch("src.voice.pipewire_transport.subprocess.Popen", side_effect=_FakeProc),
+        ):
+            transport.input()._open_pw_record()
+            transport.input()._terminate_proc()
+            transport.output()._ensure_player()
+            transport.output().stop_playback_now()
+
+        self.assertEqual(len(captured_cmds), 3)
+        for cmd, kwargs in captured_cmds:
+            self.assertIn("--raw", cmd, f"Missing --raw in {cmd}")
+            self.assertTrue(kwargs.get("start_new_session"), f"Missing start_new_session for {cmd}")
+        self.assertEqual(captured_cmds[0][0][0], "pw-record")
+        self.assertEqual(captured_cmds[1][0][0], "pw-record")
+        self.assertEqual(captured_cmds[2][0][0], "pw-play")
+
+    def test_output_transport_registers_ready_on_start(self) -> None:
+        try:
+            from pipecat.frames.frames import StartFrame
+            from pipecat.transports.base_output import BaseOutputTransport
+        except ImportError:
+            self.skipTest("pipecat not installed in this Python interpreter")
+
+        import asyncio
+        from src.voice.pipewire_transport import WakeGateController, build_pipewire_transport
+
+        transport = build_pipewire_transport(wake_engine=None, gate=WakeGateController())
+        out = transport.output()
+        called: list[object] = []
+
+        async def _fake_super_start(_self: object, _frame: object) -> None:
+            pass
+
+        async def _fake_ready(_frame: object) -> None:
+            called.append(_frame)
+
+        out.set_transport_ready = _fake_ready
+        with patch.object(BaseOutputTransport, "start", new=_fake_super_start):
+            frame = StartFrame()
+            asyncio.run(out.start(frame))
+        self.assertEqual(called, [frame])
+
+    def test_raw_s16le_pcm_rms_peak_no_au_header_confusion(self) -> None:
+        import struct
+        from src.voice import pcm_s16le_peak, pcm_s16le_rms
+
+        quiet_pcm = struct.pack("<1280h", *([100, -100] * 640))
+        self.assertFalse(quiet_pcm.startswith(b".snd"))
+        self.assertAlmostEqual(pcm_s16le_rms(quiet_pcm), 100 / 32768.0, places=4)
+        self.assertAlmostEqual(pcm_s16le_peak(quiet_pcm), 100 / 32768.0, places=4)
+
+    def test_no_reconnect_after_request_stop_on_rc1(self) -> None:
+        try:
+            import pipecat  # noqa: F401
+        except ImportError:
+            self.skipTest("pipecat not installed in this Python interpreter")
+
+        from src.voice.pipewire_transport import WakeGateController, build_pipewire_transport
+
+        spawn_count = 0
+        errors: list[str] = []
+
+        class _ExitOneProc:
+            def __init__(self, *_a: object, **_kw: object) -> None:
+                nonlocal spawn_count
+                spawn_count += 1
+                self.pid = 7000 + spawn_count
+                self.stdout = io.BytesIO(b"")
+                self.stderr = io.BytesIO(b"")
+
+            def poll(self) -> int:
+                return 1
+
+            def terminate(self) -> None:
+                pass
+
+            def wait(self, timeout: float | None = None) -> int:
+                return 1
+
+        transport = build_pipewire_transport(
+            wake_engine=None,
+            gate=WakeGateController(),
+            on_mic_error=errors.append,
+        )
+        inp = transport.input()
+        inp.request_stop()
+        inp.set_mic_enabled(True)
+        self.assertFalse(inp.mic_enabled)
+
+        # Simulate signal arriving right before EOF/rc=1 inside an active loop.
+        inp._stop_event.clear()
+        inp._mic_enabled.set()
+
+        def _spawn_then_stop(*a: object, **kw: object) -> _ExitOneProc:
+            p = _ExitOneProc(*a, **kw)
+            inp.request_stop()
+            return p
+
+        with (
+            patch("src.voice.pipewire_transport.shutil.which", return_value="/usr/bin/pw-record"),
+            patch("src.voice.pipewire_transport.resolve_pipewire_input_target", return_value="alsa_input.test"),
+            patch("src.voice.pipewire_transport.subprocess.Popen", side_effect=_spawn_then_stop),
+        ):
+            inp._capture_loop()
+
+        self.assertEqual(spawn_count, 1)
+        self.assertEqual(errors, [])
+
+    def test_hud_server_clean_sigint_and_sigterm_shutdown(self) -> None:
+        import signal
+        from src.ui.bridge import probe_existing_server
+
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(sig=sig.name), tempfile.TemporaryDirectory() as td:
+                sock = Path(td) / "sig.sock"
+                env = {
+                    "PATH": "/usr/bin:/bin",
+                    "JARVIS_MEMORY_ENABLED": "false",
+                    "JARVIS_AUDIT_ENABLED": "false",
+                    "JARVIS_VOICE_RUNTIME": "off",
+                }
+                proc = subprocess.Popen(
+                    [sys.executable, "-m", "src.interfaces.hud_server", "--socket", str(sock), "--no-desktop-tools"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    env=env,
+                )
+                try:
+                    deadline = time.monotonic() + 5.0
+                    while time.monotonic() < deadline and not probe_existing_server(sock, timeout=0.2):
+                        time.sleep(0.05)
+                    self.assertIsNotNone(probe_existing_server(sock, timeout=0.5))
+                    proc.send_signal(sig)
+                    rc = proc.wait(timeout=5.0)
+                    self.assertEqual(rc, 0)
+                    self.assertFalse(sock.exists())
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=2.0)
+                    if proc.stdout:
+                        proc.stdout.close()
+                    if proc.stderr:
+                        proc.stderr.close()
 
 
 if __name__ == "__main__":

@@ -196,8 +196,15 @@ def build_pipewire_transport(
                 self._thread = None
             await super().cleanup()
 
+        def request_stop(self) -> None:
+            """Signal-safe immediate stop request to prevent reconnect races on shutdown."""
+            self._stop_event.set()
+            self._mic_enabled.clear()
+
         def set_mic_enabled(self, enabled: bool) -> None:
             if enabled:
+                if self._stop_event.is_set():
+                    return
                 if wake_engine is not None:
                     wake_engine.reset()
                 self._mic_enabled.set()
@@ -253,6 +260,7 @@ def build_pipewire_transport(
             self.selected_device = target
             cmd = [
                 "pw-record",
+                "--raw",
                 "--format", "s16",
                 "--rate", str(input_sample_rate),
                 "--channels", str(channels),
@@ -266,6 +274,7 @@ def build_pipewire_transport(
                 cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                start_new_session=True,
                 preexec_fn=make_parent_death_preexec(),
             )
             self.startup_latency_ms = (time.monotonic() - t0) * 1000.0
@@ -374,6 +383,7 @@ def build_pipewire_transport(
                     raise AudioDeviceError("pw-play not found (PipeWire tools required).")
                 cmd = [
                     "pw-play",
+                    "--raw",
                     "--format", "s16",
                     "--rate", str(output_sample_rate),
                     "--channels", str(channels),
@@ -387,6 +397,7 @@ def build_pipewire_transport(
                     stdin=subprocess.PIPE,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
+                    start_new_session=True,
                     preexec_fn=make_parent_death_preexec(),
                 )
                 return self._proc
@@ -412,6 +423,10 @@ def build_pipewire_transport(
             elapsed = (time.monotonic() - t0) * 1000.0
             self.last_interrupt_ms = elapsed
             return elapsed
+
+        async def start(self, frame: StartFrame) -> None:
+            await super().start(frame)
+            await self.set_transport_ready(frame)
 
         async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
             if isinstance(frame, InterruptionFrame):

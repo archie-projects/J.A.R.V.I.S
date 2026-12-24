@@ -117,6 +117,7 @@ class PipecatVoiceRuntime:
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._ready = threading.Event()
+        self._stopping = threading.Event()
         self._start_error: str | None = None
         self._transport: Any = None
         self._bundle: dict[str, Any] | None = None
@@ -150,7 +151,7 @@ class PipecatVoiceRuntime:
             self._last_wake_ts = time.monotonic()
             self._emit_state("listening", f"Listening ({reason})")
         elif self._mic_enabled:
-            self._emit_state("idle", f"Wake standby ('{self.config.wake_phrase}')")
+            self._emit_state("idle", f"Say '{self.config.wake_phrase}' or click PTT")
         else:
             self._emit_state("idle", "Microphone off")
 
@@ -174,13 +175,25 @@ class PipecatVoiceRuntime:
             return False
         return self._start_error is None
 
+    def request_stop(self) -> None:
+        """Signal-safe immediate shutdown hint preventing capture reconnects."""
+        self._stopping.set()
+        self._mic_enabled = False
+        transport = self._transport
+        if transport is not None:
+            inp = transport.input()
+            if hasattr(inp, "request_stop"):
+                inp.request_stop()
+
     def set_mic_enabled(self, enabled: bool) -> None:
         """Turn the single PipeWire mic stream ON or OFF."""
+        if enabled and self._stopping.is_set():
+            return
         self._mic_enabled = bool(enabled)
         if self._transport is not None:
             self._transport.input().set_mic_enabled(bool(enabled))
         if enabled:
-            self._emit_state("idle", f"Wake standby ('{self.config.wake_phrase}')")
+            self._emit_state("idle", f"Say '{self.config.wake_phrase}' or click PTT")
         else:
             self._emit_state("idle", "Microphone off")
 
@@ -215,7 +228,7 @@ class PipecatVoiceRuntime:
 
     def shutdown(self) -> None:
         """Cleanly cancel Pipecat worker, close mic/speaker, and join thread."""
-        self._mic_enabled = False
+        self.request_stop()
         if self._transport is not None:
             self._transport.input().set_mic_enabled(False)
             self._transport.output().stop_playback_now()
