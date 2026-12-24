@@ -34,6 +34,7 @@ Item {
     property var pendingApprovals: []
     property var memories: []
     property var auditEvents: []
+    property var tasks: []
 
     property int reconnectDelayMs: 1000
     property int _reqSeq: 0
@@ -85,6 +86,20 @@ Item {
         send("audit_recent", payload);
     }
 
+    function refreshTasks() {
+        send("task_list", { include_finished: true, limit: 20 });
+    }
+
+    function startTask(goal) {
+        const trimmed = (goal || "").trim();
+        if (!trimmed) return;
+        send("task_start", { goal: trimmed });
+    }
+
+    function cancelTask(taskId) {
+        send("task_cancel", taskId ? { task_id: taskId } : {});
+    }
+
     function _handleMessage(line) {
         let msg;
         try {
@@ -103,6 +118,7 @@ Item {
             root.pendingApprovals = msg.pending_approvals || [];
             root.memories = msg.memories || [];
             root.auditEvents = msg.audit || [];
+            root.tasks = msg.tasks || [];
             if (msg.voice) {
                 root.voiceState = msg.voice.voice_state || "idle";
                 root.voiceDetail = msg.voice.detail || "";
@@ -160,6 +176,14 @@ Item {
             break;
         case "audit_updated":
             if (msg.audit) root.auditEvents = msg.audit;
+            break;
+        case "task_updated":
+        case "tasks_updated":
+            if (msg.tasks) root.tasks = msg.tasks;
+            break;
+        case "task_started":
+        case "task_cancelled":
+            root.refreshTasks();
             break;
         case "hud_visibility":
             root.hudVisibilityRequested(!!msg.visible);

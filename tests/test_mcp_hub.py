@@ -417,8 +417,10 @@ class TestMcpStdioAndHubIntegration(unittest.TestCase):
         self.assertEqual(rc, 0)
         parsed = json.loads(buf.getvalue())
         names = [s["name"] for s in parsed["servers"]]
-        self.assertEqual(names, ["hypruse"])
-        self.assertEqual(parsed["servers"][0]["state"], "disabled")
+        self.assertEqual(names, ["hypruse", "playwright"])
+        by_name = {s["name"]: s for s in parsed["servers"]}
+        self.assertEqual(by_name["hypruse"]["state"], "disabled")
+        self.assertEqual(by_name["playwright"]["trust_level"], "standard")
 
 
 if __name__ == "__main__":

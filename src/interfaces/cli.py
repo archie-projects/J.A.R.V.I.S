@@ -27,6 +27,7 @@ from src.runtime import (
     register_app_tools,
     register_desktop_tools,
     register_memory_tools,
+    register_web_tools,
 )
 
 
@@ -136,6 +137,8 @@ def build_orchestrator(
             memory_store,
             default_project=config.memory_project,
         )
+
+    register_web_tools(registry, secrets=secrets)
 
     mcp_hub: McpClientHub | None = None
     use_mcp = config.mcp_enabled if register_mcp is None else register_mcp

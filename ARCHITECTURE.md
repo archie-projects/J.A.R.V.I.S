@@ -146,6 +146,6 @@ Backed by **Hypruse `0.17.0`** isolated in `~/Documents/J.A.R.V.I.S/tools/hyprus
 | **Milestone A** | Universal MCP Client Hub (`src/mcp/`, stdlib JSON-RPC 2.0 stdio, scoped env, untrusted-output isolation, policy/approval/audit gating, `config/mcp.json.example`) | **Complete** |
 | **Milestone B** | Desktop automation shootout (`hypruse 0.17.0` vs pinned `computer-use-linux v0.7.75`) — Outcome A: retain `hypruse 0.17.0` | **Complete** |
 | **Milestone C** | General-purpose agent loop (`src/agent/`, `Understand → Plan → Select → Execute → Observe → Verify → Replan`, dynamic `ToolSelector`, SQLite `TaskStore`, non-blocking `AsyncTaskRunner`, HUD/voice task tools) | **Complete** |
-| **Milestone D** | Isolated Playwright MCP + general web research | Planned |
+| **Milestone D** | Isolated Playwright MCP (`tools/node/`, `tools/browser/`, `bin/playwright-mcp`) + general SSRF-safe web research (`src/web/`) + HUD `TasksPanel.qml` | **Complete** |
 | **Milestone E** | Files, documents, system info, and structured shell/code execution policy | Planned |
 | **Milestone F** | Declarative skills, memory improvements, specialist agents, scheduled/background tasks | Planned |

@@ -24,13 +24,25 @@
       "denyTools": ["run_shell", "js", "js_reset"],
       "timeoutSeconds": 30
     },
-    "_playwright_example": {
-      "description": "Milestone D general browser automation: microsoft/playwright-mcp in isolated project-local Node env.",
-      "enabled": false,
-      "command": "${PROJECT_ROOT}/tools/browser/node_modules/.bin/playwright-mcp",
+    "playwright": {
+      "description": "Milestone D general browser automation: microsoft/playwright-mcp@0.0.88 in isolated project-local Node env (--isolated --headless).",
+      "enabled": true,
+      "command": "${PROJECT_ROOT}/bin/playwright-mcp",
       "args": [],
       "trustLevel": "standard",
-      "timeoutSeconds": 45
+      "readOnlyTools": [
+        "browser_snapshot",
+        "browser_find",
+        "browser_take_screenshot",
+        "browser_console_messages",
+        "browser_network_requests",
+        "browser_network_request",
+        "browser_wait_for",
+        "browser_pdf_save"
+      ],
+      "denyTools": ["browser_run_code_unsafe"],
+      "timeoutSeconds": 45,
+      "maxOutputBytes": 48000
     },
     "_filesystem_example": {
       "description": "Milestone E scoped filesystem access limited strictly to approved directories.",

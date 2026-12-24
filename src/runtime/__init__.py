@@ -8,6 +8,7 @@ from .dispatcher import ToolDispatcher
 from .memory_tools import register_memory_tools
 from .orchestrator import JarvisOrchestrator, TurnResult
 from .tools import RegisteredTool, ToolExecutionResult, ToolRegistry
+from .web_tools import register_web_tools
 
 __all__ = [
     "APPROVAL_PROMPT",
@@ -25,4 +26,5 @@ __all__ = [
     "register_app_tools",
     "register_desktop_tools",
     "register_memory_tools",
+    "register_web_tools",
 ]

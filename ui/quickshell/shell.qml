@@ -741,6 +741,29 @@ ShellRoot {
                                         }
                                     }
                                 }
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    height: 32
+                                    radius: 10
+                                    color: root.rightTab === "tasks" ? "#332CF5C5" : "#14FFFFFF"
+                                    border.color: root.rightTab === "tasks" ? Theme.ok : Theme.borderSubtle
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "TASKS (" + client.tasks.length + ")"
+                                        color: root.rightTab === "tasks" ? Theme.ok : Theme.textSecondary
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: 10
+                                        font.bold: root.rightTab === "tasks"
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            root.rightTab = "tasks";
+                                            client.refreshTasks();
+                                        }
+                                    }
+                                }
                             }
 
                             MemoryPanel {
@@ -752,6 +775,13 @@ ShellRoot {
 
                             AuditPanel {
                                 visible: root.rightTab === "audit"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                client: client
+                            }
+
+                            TasksPanel {
+                                visible: root.rightTab === "tasks"
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 client: client

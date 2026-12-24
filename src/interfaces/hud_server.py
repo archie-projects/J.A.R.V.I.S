@@ -28,6 +28,7 @@ from src.runtime import (
     register_app_tools,
     register_desktop_tools,
     register_memory_tools,
+    register_web_tools,
 )
 from src.ui import (
     AlreadyRunningError,
@@ -252,6 +253,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     registry = ToolRegistry()
     if memory_store is not None:
         register_memory_tools(registry, memory_store, default_project=runtime_cfg.memory_project)
+    register_web_tools(registry, secrets=secrets)
 
     context = ConversationContext(max_messages=runtime_cfg.max_history_messages)
     dispatcher = ToolDispatcher(
