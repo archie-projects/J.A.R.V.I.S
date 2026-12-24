@@ -13,6 +13,7 @@ from typing import Callable, Sequence
 from src.audit import AuditStore
 from src.brain import ConversationContext, ModelProvider, list_provider_presets, redact_secrets
 from src.desktop import HypruseClient, PermissionPolicy
+from src.mcp import McpClientHub, McpConfigError
 from src.memory import MemorySecurityError, MemoryStore
 from src.runtime import (
     JarvisOrchestrator,
@@ -94,13 +95,14 @@ def build_orchestrator(
     *,
     provider: ModelProvider | None = None,
     register_desktop: bool = True,
+    register_mcp: bool | None = None,
     interactive_approval: bool = True,
     memory_store: MemoryStore | None = None,
     audit_store: AuditStore | None = None,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], None] = print,
 ) -> JarvisOrchestrator:
-    """Wire together provider, context, registry, policy, memory, audit, and orchestrator."""
+    """Wire together provider, context, registry, policy, memory, audit, MCP, and orchestrator."""
     secrets = (config.cloud_api_key,) if config.cloud_api_key else ()
     active_provider = provider or build_provider(config)
     registry = ToolRegistry()
@@ -110,18 +112,19 @@ def build_orchestrator(
         memory_store = auto_mem
         audit_store = auto_audit
 
-    if register_desktop:
-        approval_handler = (
-            make_terminal_approval_handler(
-                input_fn=input_fn,
-                output_fn=output_fn,
-                secrets=secrets,
-                audit_store=audit_store,
-            )
-            if interactive_approval
-            else always_deny_approval_handler(audit_store=audit_store)
+    approval_handler = (
+        make_terminal_approval_handler(
+            input_fn=input_fn,
+            output_fn=output_fn,
+            secrets=secrets,
+            audit_store=audit_store,
         )
-        policy = PermissionPolicy(approval_handler=approval_handler)
+        if interactive_approval
+        else always_deny_approval_handler(audit_store=audit_store)
+    )
+    policy = PermissionPolicy(approval_handler=approval_handler)
+
+    if register_desktop:
         client = HypruseClient(binary=config.hypruse_bin)
         obs, act = register_desktop_tools(registry, client=client, policy=policy)
         register_app_tools(registry, observer=obs, actions=act)
@@ -133,6 +136,21 @@ def build_orchestrator(
             default_project=config.memory_project,
         )
 
+    mcp_hub: McpClientHub | None = None
+    use_mcp = config.mcp_enabled if register_mcp is None else register_mcp
+    if use_mcp and config.mcp_config_path.is_file():
+        try:
+            mcp_hub = McpClientHub.from_config_file(
+                config.mcp_config_path,
+                policy=policy,
+                secrets=secrets,
+            )
+            mcp_hub.start_enabled()
+            mcp_hub.register_into(registry)
+        except McpConfigError as exc:
+            logging.getLogger(__name__).warning("MCP config error: %s", exc)
+            mcp_hub = None
+
     context = ConversationContext(max_messages=config.max_history_messages)
     dispatcher = ToolDispatcher(
         registry,
@@ -140,7 +158,7 @@ def build_orchestrator(
         secrets=secrets,
         audit_store=audit_store,
     )
-    return JarvisOrchestrator(
+    orchestrator = JarvisOrchestrator(
         active_provider,
         registry,
         context=context,
@@ -152,6 +170,8 @@ def build_orchestrator(
         max_tool_steps=config.max_tool_steps,
         tool_timeout_seconds=config.tool_timeout_seconds,
     )
+    orchestrator.mcp_hub = mcp_hub  # type: ignore[attr-defined]
+    return orchestrator
 
 
 def _help_text() -> str:
@@ -348,6 +368,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--env-file", default=None, help="Path to optional .env file.")
     parser.add_argument("--debug", action="store_true", default=None, help="Enable debug logging (secrets redacted).")
     parser.add_argument("--no-desktop-tools", action="store_true", help="Start without registering Hypruse tools.")
+    parser.add_argument("--no-mcp", action="store_true", help="Disable external MCP servers from config/mcp.json.")
+    parser.add_argument("--mcp-list", action="store_true", help="List configured MCP servers and exit.")
+    parser.add_argument("--mcp-config", default=None, help="Override path to mcp.json.")
     parser.add_argument("--non-interactive-deny", action="store_true", help="Automatically decline gated actions.")
     parser.add_argument("--show-config", action="store_true", help="Print redacted configuration and exit.")
     parser.add_argument("--once", default=None, help="Process a single user message and exit.")
@@ -391,8 +414,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     secrets = (config.cloud_api_key,) if config.cloud_api_key else ()
     _configure_logging(config.debug, secrets=secrets)
 
+    if args.mcp_config:
+        from dataclasses import replace as _replace
+        config = _replace(config, mcp_config_path=Path(args.mcp_config))
+
     if args.show_config:
         print(json.dumps(config.safe_dict(), indent=2))
+        return 0
+
+    if args.mcp_list:
+        try:
+            hub = McpClientHub.from_config_file(config.mcp_config_path, secrets=secrets)
+        except McpConfigError as exc:
+            print(f"MCP config error: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps({"config_path": str(config.mcp_config_path), "servers": hub.safe_status_list()}, indent=2))
         return 0
 
     mem_rc = _handle_memory_cli(args, config, secrets)
@@ -407,18 +443,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         orchestrator = build_orchestrator(
             config,
             register_desktop=not args.no_desktop_tools,
+            register_mcp=False if args.no_mcp else None,
             interactive_approval=not args.non_interactive_deny,
         )
     except ValueError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
 
-    if args.once is not None:
-        result = orchestrator.handle_user_message(args.once)
-        print(result.reply)
-        return 0 if result.stopped_reason != "provider_error" else 1
+    mcp_hub = getattr(orchestrator, "mcp_hub", None)
+    try:
+        if args.once is not None:
+            result = orchestrator.handle_user_message(args.once)
+            print(result.reply)
+            return 0 if result.stopped_reason != "provider_error" else 1
 
-    return run_repl(orchestrator, config)
+        return run_repl(orchestrator, config)
+    finally:
+        if mcp_hub is not None:
+            mcp_hub.shutdown(registry=orchestrator.registry)
 
 
 if __name__ == "__main__":

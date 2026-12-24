@@ -141,4 +141,11 @@ Backed by **Hypruse `0.17.0`** isolated in `~/Documents/J.A.R.V.I.S/tools/hyprus
 | **F3 & F3.1** | Floating 3D energy-sphere orb + frosted glass Quickshell HUD (`ui/quickshell/` + `src/ui/` Unix IPC) | **Complete** |
 | **F4.1** | NVIDIA Nemotron verified config + isolated Python `3.12` hybrid wake-word voice | **Complete** |
 | **F5** | Upstream Pipecat `1.15.0` voice pipeline (`NvidiaSTTService` / `NvidiaLLMService` / `NvidiaTTSService` + `MoonshineSTTService` / `KokoroTTSService` fallback + single-mic `WakeGateController` + `ToolDispatcher` bridge) | **Complete (automated + live component verified; interactive human mic test ready)** |
-| **Later** | Browser automation, file/document reader, email integration, optional local LLM fallback | Planned |
+| **G1** | Application Registry (`src/apps/`) + grounded `open_app` window verification | **Complete** |
+| **Research** | Open-source ecosystem research & MCP-first architecture (`docs/OPEN_SOURCE_ECOSYSTEM_RESEARCH.md`) | **Complete** |
+| **Milestone A** | Universal MCP Client Hub (`src/mcp/`, stdlib JSON-RPC 2.0 stdio, scoped env, untrusted-output isolation, policy/approval/audit gating, `config/mcp.json.example`) | **Complete** |
+| **Milestone B** | Desktop automation shootout (`hypruse 0.17.0` vs pinned `computer-use-linux v0.7.75`) | Planned |
+| **Milestone C** | General-purpose agent loop (`Understand → Plan → Execute → Observe → Verify → Replan`) + async background task runner | Planned |
+| **Milestone D** | Isolated Playwright MCP + general web research | Planned |
+| **Milestone E** | Files, documents, system info, and structured shell/code execution policy | Planned |
+| **Milestone F** | Declarative skills, memory improvements, specialist agents, scheduled/background tasks | Planned |

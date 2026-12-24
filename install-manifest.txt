@@ -64,6 +64,14 @@ project-src|src/apps/models.py|AppEntry and grounded OpenAppOutcome models
 project-src|src/apps/parser.py|Safe XDG .desktop parser, field codes, URL validation, executable lookup
 project-src|src/apps/registry.py|AppRegistry scanning XDG desktop dirs with alias scoring
 project-src|src/apps/launcher.py|Grounded open_app using DesktopActions and DesktopObserver verification
+project-src|src/mcp/__init__.py|Milestone A Universal MCP Client Hub exports
+project-src|src/mcp/models.py|MCP config, tool, result, status, and error models
+project-src|src/mcp/config.py|Standard mcp.json loader with placeholder expansion and validation
+project-src|src/mcp/security.py|Scoped env, policy/approval gating, and untrusted-output framing
+project-src|src/mcp/stdio_client.py|Stdlib JSON-RPC 2.0 MCP stdio client with stderr draining and pdeathsig
+project-src|src/mcp/hub.py|Multi-server McpClientHub registering external tools into ToolRegistry
+project-doc|config/mcp.json.example|Safe MCP server configuration template
+project-doc|docs/OPEN_SOURCE_ECOSYSTEM_RESEARCH.md|Open-source ecosystem research and general-agent architecture proposal
 project-src|src/interfaces/__init__.py|Interface exports
 project-src|src/interfaces/cli.py|Interactive terminal chat CLI
 project-src|src/interfaces/voice_cli.py|Terminal voice mode CLI (push-to-talk, device discovery)
@@ -110,6 +118,7 @@ project-src|tests/test_voice_f4.py|Tests for Phase F4.1 WakeWordListener, hybrid
 project-src|tests/test_pipecat_f5.py|Tests for Phase F5 Pipecat config, wake gate, tool dispatcher bridge, and HUD integration
 project-src|tests/voice_acceptance.py|Real voice latency benchmark and interactive human acceptance diagnostic
 project-src|tests/test_app_registry.py|Tests for Phase G1 Application Registry, .desktop parser, and grounded open_app
+project-src|tests/test_mcp_hub.py|Tests for Milestone A Universal MCP Client Hub, real stdio server, policy, and isolation
 
 # Pre-existing workspace directories (not created in Phase A, preserved)
 preexisting-dir|bin|Pre-existing workspace directory

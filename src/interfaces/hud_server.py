@@ -15,6 +15,7 @@ from typing import Sequence
 from src.audit import AuditStore
 from src.brain import ConversationContext
 from src.desktop import HypruseClient, PermissionPolicy
+from src.mcp import McpClientHub, McpConfigError
 from src.memory import MemoryStore
 from src.runtime import (
     JarvisOrchestrator,
@@ -193,6 +194,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", default=None, help="Override JARVIS_CLOUD_MODEL.")
     parser.add_argument("--env-file", default=None, help="Optional .env path.")
     parser.add_argument("--no-desktop-tools", action="store_true", help="Disable Hypruse desktop tools.")
+    parser.add_argument("--no-mcp", action="store_true", help="Disable external MCP servers from config/mcp.json.")
     parser.add_argument("--enable-mic", action="store_true", help="Explicitly enable microphone/wake-word on launch.")
     parser.add_argument("--no-mic", action="store_true", help="Keep microphone disabled on launch (overrides --enable-mic).")
     parser.add_argument("--debug", action="store_true", help="Enable debug logging.")
@@ -278,11 +280,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         audit_store=audit_store,
     )
 
+    policy = PermissionPolicy(approval_handler=bridge.make_approval_handler())
     if not args.no_desktop_tools:
-        policy = PermissionPolicy(approval_handler=bridge.make_approval_handler())
         client = HypruseClient(binary=runtime_cfg.hypruse_bin)
         obs, act = register_desktop_tools(registry, client=client, policy=policy)
         register_app_tools(registry, observer=obs, actions=act)
+
+    mcp_hub: McpClientHub | None = None
+    if not args.no_mcp and runtime_cfg.mcp_enabled and runtime_cfg.mcp_config_path.is_file():
+        try:
+            mcp_hub = McpClientHub.from_config_file(
+                runtime_cfg.mcp_config_path,
+                policy=policy,
+                secrets=secrets,
+            )
+            mcp_hub.start_enabled()
+            registered_mcp = mcp_hub.register_into(registry)
+            if registered_mcp:
+                logger.info("Registered %d external MCP tool(s).", len(registered_mcp))
+        except McpConfigError as exc:
+            logger.warning("MCP config error (continuing without MCP servers): %s", exc)
+            mcp_hub = None
 
     server = HudSocketServer(bridge, socket_path=sock_path, instance_lock=instance_lock)
     cleaned_up = False
@@ -292,6 +310,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if cleaned_up:
             return
         cleaned_up = True
+        if mcp_hub is not None:
+            try:
+                mcp_hub.shutdown(registry=registry)
+            except Exception as exc:
+                logger.warning("MCP hub shutdown warning: %s", exc)
         if bridge.pipecat_runtime is not None:
             try:
                 bridge.pipecat_runtime.shutdown()

@@ -1,0 +1,44 @@
+{
+  "_comment": "Copy to config/mcp.json (gitignored) to enable external MCP servers. All servers default to enabled:false or untrusted until explicitly reviewed. Secrets are NOT inherited from the host environment unless listed in passEnv.",
+  "mcpServers": {
+    "hypruse": {
+      "description": "Hypruse 0.17.0 Hyprland-native desktop MCP server (keep disabled while built-in src/desktop tools are active to avoid duplicate tools).",
+      "enabled": false,
+      "command": "${PROJECT_ROOT}/bin/hypruse",
+      "args": ["serve"],
+      "env": {
+        "HYPRUSE_SCREENSHOT_MODE": "image"
+      },
+      "trustLevel": "trusted",
+      "readOnlyTools": ["desktop", "screenshot", "zoom", "ui", "marks", "binds", "wait_for"],
+      "denyTools": ["clipboard"],
+      "timeoutSeconds": 25
+    },
+    "_computer_use_linux_example": {
+      "description": "Milestone B benchmark candidate: agent-sh/computer-use-linux v0.7.75 (isolated under tools/).",
+      "enabled": false,
+      "command": "${PROJECT_ROOT}/tools/computer-use-linux/computer-use-linux",
+      "args": ["mcp"],
+      "trustLevel": "standard",
+      "readOnlyTools": ["doctor", "list_windows", "focused_window", "list_apps", "get_app_state", "get_tree_page", "screenshot"],
+      "denyTools": ["run_shell", "js", "js_reset"],
+      "timeoutSeconds": 30
+    },
+    "_playwright_example": {
+      "description": "Milestone D general browser automation: microsoft/playwright-mcp in isolated project-local Node env.",
+      "enabled": false,
+      "command": "${PROJECT_ROOT}/tools/browser/node_modules/.bin/playwright-mcp",
+      "args": [],
+      "trustLevel": "standard",
+      "timeoutSeconds": 45
+    },
+    "_filesystem_example": {
+      "description": "Milestone E scoped filesystem access limited strictly to approved directories.",
+      "enabled": false,
+      "command": "${PROJECT_ROOT}/tools/mcp-node/node_modules/.bin/mcp-server-filesystem",
+      "args": ["${HOME}/Documents"],
+      "trustLevel": "standard",
+      "timeoutSeconds": 20
+    }
+  }
+}

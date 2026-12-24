@@ -24,6 +24,7 @@ DEFAULT_ENV_FILE = PROJECT_ROOT / ".env"
 DEFAULT_HYPRUSE_BIN = PROJECT_ROOT / "bin" / "hypruse"
 DEFAULT_MEMORY_DB_PATH = PROJECT_ROOT / "config" / "memory.db"
 DEFAULT_AUDIT_DB_PATH = PROJECT_ROOT / "config" / "audit.db"
+DEFAULT_MCP_CONFIG_PATH = PROJECT_ROOT / "config" / "mcp.json"
 
 
 def _parse_bool(value: str | None, default: bool = False) -> bool:
@@ -101,6 +102,8 @@ class RuntimeConfig:
     memory_project: str = "J.A.R.V.I.S."
     audit_enabled: bool = True
     audit_db_path: Path = DEFAULT_AUDIT_DB_PATH
+    mcp_enabled: bool = True
+    mcp_config_path: Path = DEFAULT_MCP_CONFIG_PATH
 
     @classmethod
     def from_env(
@@ -150,6 +153,7 @@ class RuntimeConfig:
         hypruse_bin = Path(hypruse_raw) if hypruse_raw else DEFAULT_HYPRUSE_BIN
         mem_db_raw = merged.get("JARVIS_MEMORY_DB_PATH", "").strip()
         audit_db_raw = merged.get("JARVIS_AUDIT_DB_PATH", "").strip()
+        mcp_cfg_raw = merged.get("JARVIS_MCP_CONFIG_PATH", "").strip()
 
         return cls(
             provider=provider,
@@ -179,6 +183,8 @@ class RuntimeConfig:
             memory_project=(merged.get("JARVIS_MEMORY_PROJECT") or "J.A.R.V.I.S.").strip(),
             audit_enabled=_parse_bool(merged.get("JARVIS_AUDIT_ENABLED"), default=True),
             audit_db_path=Path(audit_db_raw) if audit_db_raw else DEFAULT_AUDIT_DB_PATH,
+            mcp_enabled=_parse_bool(merged.get("JARVIS_MCP_ENABLED"), default=True),
+            mcp_config_path=Path(mcp_cfg_raw) if mcp_cfg_raw else DEFAULT_MCP_CONFIG_PATH,
         )
 
     def safe_dict(self) -> dict[str, Any]:
@@ -209,6 +215,8 @@ class RuntimeConfig:
             "memory_project": self.memory_project,
             "audit_enabled": self.audit_enabled,
             "audit_db_path": str(self.audit_db_path),
+            "mcp_enabled": self.mcp_enabled,
+            "mcp_config_path": str(self.mcp_config_path),
         }
 
 

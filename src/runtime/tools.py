@@ -76,6 +76,10 @@ class ToolRegistry:
     def get(self, name: str) -> RegisteredTool | None:
         return self._tools.get(name)
 
+    def unregister(self, name: str) -> bool:
+        """Remove a registered tool by name; returns True if it existed."""
+        return self._tools.pop(name, None) is not None
+
     def specs(self) -> list[ToolSpec]:
         return [entry.spec for entry in self._tools.values()]
 

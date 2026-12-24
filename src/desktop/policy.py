@@ -184,6 +184,14 @@ class PermissionPolicy:
             "Ordinary desktop control operation.",
         )
 
+    def consult_approval(self, request: PermissionRequest, outcome: PolicyOutcome) -> bool:
+        """Consult the configured approval handler for a REQUIRE_APPROVAL outcome."""
+        if outcome.decision != PolicyDecision.REQUIRE_APPROVAL:
+            return outcome.decision == PolicyDecision.ALLOW
+        if self._approval_handler is None:
+            return False
+        return bool(self._approval_handler(request, outcome))
+
     def authorize(self, request: PermissionRequest) -> tuple[bool, PolicyOutcome]:
         """Evaluate and, if approval is required, consult the approval handler."""
         outcome = self.evaluate(request)
@@ -191,10 +199,7 @@ class PermissionPolicy:
             return True, outcome
         if outcome.decision == PolicyDecision.DENY:
             return False, outcome
-        if self._approval_handler is not None:
-            approved = bool(self._approval_handler(request, outcome))
-            return approved, outcome
-        return False, outcome
+        return self.consult_approval(request, outcome), outcome
 
     def _evaluate_launch(self, request: PermissionRequest) -> PolicyOutcome:
         command = request.args.get("command") or []
