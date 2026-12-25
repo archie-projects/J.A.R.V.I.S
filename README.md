@@ -40,7 +40,7 @@ A hybrid, cloud-first voice-controlled Linux desktop assistant with local fallba
 │   ├── mcp/               # Universal stdlib JSON-RPC 2.0 MCP Client Hub (Milestones A, I)
 │   ├── memory/            # Local SQLite memory store w/ provenance & superseding (Phase F2, Milestone F)
 │   ├── monitors/          # Proactive monitoring engine & notification router (Milestone G)
-│   ├── runtime/           # Config, tool registry, dispatcher, approvals, orchestrator (Phases D–F2)
+│   ├── runtime/           # Config, unified system_assembly, tool registry, dispatcher, approvals (D–J)
 │   ├── scheduler/         # Persistent DST-safe SQLite TaskScheduler (Milestone F)
 │   ├── skills/            # Dynamic declarative SKILL.md registry (Milestone F)
 │   ├── specialists/       # Scoped specialist delegation (Milestone F)

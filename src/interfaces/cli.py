@@ -33,19 +33,13 @@ from src.monitors import (
 from src.scheduler import TaskScheduler, register_scheduler_tools
 from src.skills import DEFAULT_SKILL_DIRS, SkillRegistry, register_skill_tools
 from src.specialists import SpecialistDelegator, register_specialist_tools
+from src.monitors import CliNotificationChannel
 from src.runtime import (
     JarvisOrchestrator,
     RuntimeConfig,
-    ToolDispatcher,
-    ToolRegistry,
     always_deny_approval_handler,
-    build_provider,
+    assemble_jarvis_system,
     make_terminal_approval_handler,
-    register_app_tools,
-    register_desktop_tools,
-    register_environment_tools,
-    register_memory_tools,
-    register_web_tools,
 )
 
 
@@ -122,11 +116,8 @@ def build_orchestrator(
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], None] = print,
 ) -> JarvisOrchestrator:
-    """Wire together provider, context, registry, policy, memory, audit, MCP, and orchestrator."""
+    """Build the unified J.A.R.V.I.S. runtime via `assemble_jarvis_system()`."""
     secrets = (config.cloud_api_key,) if config.cloud_api_key else ()
-    active_provider = provider or build_provider(config)
-    registry = ToolRegistry()
-
     if memory_store is None and audit_store is None:
         auto_mem, auto_audit = _open_stores(config, secrets=secrets)
         memory_store = auto_mem
@@ -142,187 +133,44 @@ def build_orchestrator(
         if interactive_approval
         else always_deny_approval_handler(audit_store=audit_store)
     )
-    policy = PermissionPolicy(approval_handler=approval_handler)
-
-    desktop_obs = None
-    if register_desktop:
-        client = HypruseClient(binary=config.hypruse_bin)
-        desktop_obs, act = register_desktop_tools(registry, client=client, policy=policy)
-        register_app_tools(registry, observer=desktop_obs, actions=act)
-
-    conversation_tracker = ConversationTracker()
-    cloud_vision = (
-        OpenAICompatVisionAdapter(
-            base_url=config.cloud_base_url,
-            model=config.cloud_model,
-            api_key=config.cloud_api_key,
-        )
-        if config.cloud_api_key and config.cloud_base_url
-        else None
-    )
-    perceiver = MultimodalPerceiver(
-        observer=desktop_obs,
-        consent=VisionConsentPolicy(cloud_vision_allowed=config.cloud_vision_consent),
-        cloud_adapter=cloud_vision,
-        conversation_tracker=conversation_tracker,
-    )
-    register_vision_tools(registry, perceiver)
-
-    if memory_store is not None:
-        register_memory_tools(
-            registry,
-            memory_store,
-            default_project=config.memory_project,
-        )
-
-    register_web_tools(registry, secrets=secrets)
-    register_environment_tools(registry, permission_policy=policy, secrets=secrets)
-
-    mcp_hub: McpClientHub | None = None
-    use_mcp = config.mcp_enabled if register_mcp is None else register_mcp
-    if use_mcp and config.mcp_config_path.is_file():
-        try:
-            mcp_hub = McpClientHub.from_config_file(
-                config.mcp_config_path,
-                policy=policy,
-                secrets=secrets,
-            )
-            mcp_hub.start_enabled()
-            mcp_hub.register_into(registry)
-        except McpConfigError as exc:
-            logging.getLogger(__name__).warning("MCP config error: %s", exc)
-            mcp_hub = None
-
-    skill_dirs = list(DEFAULT_SKILL_DIRS)
-    if config.skills_dir:
-        skill_dirs.insert(0, (Path(config.skills_dir).expanduser(), "configured"))
-    skill_registry = SkillRegistry(search_dirs=skill_dirs)
-    register_skill_tools(registry, skill_registry)
-
-    context = ConversationContext(max_messages=config.max_history_messages)
-    dispatcher = ToolDispatcher(
-        registry,
-        timeout_seconds=config.tool_timeout_seconds,
-        secrets=secrets,
-        audit_store=audit_store,
-    )
-    task_store: TaskStore | None = None
-    try:
-        task_store = TaskStore(config.tasks_db_path, secrets=secrets)
-    except (sqlite3.Error, OSError) as exc:
-        logging.getLogger(__name__).warning("Task DB unavailable: %s", exc)
-    agent_loop = AgentLoop(
-        active_provider,
-        registry,
-        dispatcher,
+    system = assemble_jarvis_system(
+        config,
+        provider=provider,
+        approval_handler=approval_handler,
         memory_store=memory_store,
-        memory_project=config.memory_project,
-        memory_max_items=config.memory_max_context_items,
-        memory_max_chars=config.memory_max_context_chars,
-        skill_registry=skill_registry,
-        conversation_tracker=conversation_tracker,
-        tool_selector=ToolSelector(registry, max_tools=config.max_tools_per_turn),
-        max_steps=max(config.max_tool_steps, 12),
-        secrets=secrets,
-    )
-    task_runner = AsyncTaskRunner(
-        agent_loop,
-        task_store=task_store,
         audit_store=audit_store,
-        memory_store=memory_store,
-        memory_project=config.memory_project,
-        max_concurrent=config.max_concurrent_tasks,
-        default_timeout_seconds=config.task_timeout_seconds,
+        register_desktop=register_desktop,
+        register_mcp=register_mcp,
+        notification_channels=[CliNotificationChannel(output_fn=output_fn)],
     )
-    register_task_tools(registry, task_runner)
-
-    delegator = SpecialistDelegator(
-        active_provider,
-        registry,
-        audit_store=audit_store,
-        secrets=secrets,
-    )
-    register_specialist_tools(registry, delegator)
-
-    scheduler: TaskScheduler | None = None
-    if config.scheduler_enabled:
-        def _dispatch_scheduled(rec) -> tuple[bool, str, str | None]:
-            t = task_runner.submit(
-                rec.goal,
-                metadata={
-                    "schedule_id": rec.schedule_id,
-                    "schedule_name": rec.name,
-                    "permission_scope": rec.permission_scope,
-                },
-            )
-            return True, f"Submitted task {t.task_id}", t.task_id
-
-        try:
-            scheduler = TaskScheduler(
-                config.schedules_db_path,
-                dispatch_fn=_dispatch_scheduled,
-                audit_store=audit_store,
-            )
-            register_scheduler_tools(registry, scheduler, default_timezone=config.timezone)
-        except (sqlite3.Error, OSError) as exc:
-            logging.getLogger(__name__).warning("Scheduler DB unavailable: %s", exc)
-            scheduler = None
-
-    monitor_engine: MonitorEngine | None = None
-    if config.monitors_enabled:
-        try:
-            mon_store = MonitorStore(config.monitors_db_path, secrets=secrets)
-            notifier = NotificationRouter(mon_store, [CliNotificationChannel(output_fn=output_fn)])
-            monitor_engine = MonitorEngine(
-                mon_store,
-                adapters=default_adapters(task_store=task_store, scheduler=scheduler, delegator=delegator),
-                notifier=notifier,
-                audit_store=audit_store,
-                dispatcher=dispatcher,
-                poll_interval_seconds=config.monitor_poll_seconds,
-            )
-            register_monitor_tools(registry, monitor_engine)
-        except (sqlite3.Error, OSError) as exc:
-            logging.getLogger(__name__).warning("Monitor DB unavailable: %s", exc)
-            monitor_engine = None
-
-    orchestrator = JarvisOrchestrator(
-        active_provider,
-        registry,
-        context=context,
-        dispatcher=dispatcher,
-        memory_store=memory_store,
-        memory_project=config.memory_project,
-        memory_max_items=config.memory_max_context_items,
-        memory_max_chars=config.memory_max_context_chars,
-        max_tool_steps=config.max_tool_steps,
-        tool_timeout_seconds=config.tool_timeout_seconds,
-    )
-    orchestrator.mcp_hub = mcp_hub  # type: ignore[attr-defined]
-    orchestrator.task_runner = task_runner  # type: ignore[attr-defined]
-    orchestrator.task_store = task_store  # type: ignore[attr-defined]
-    orchestrator.skill_registry = skill_registry  # type: ignore[attr-defined]
-    orchestrator.delegator = delegator  # type: ignore[attr-defined]
-    orchestrator.scheduler = scheduler  # type: ignore[attr-defined]
-    orchestrator.monitor_engine = monitor_engine  # type: ignore[attr-defined]
-    orchestrator.conversation_tracker = conversation_tracker  # type: ignore[attr-defined]
-    orchestrator.perceiver = perceiver  # type: ignore[attr-defined]
-    return orchestrator
+    orch = system.orchestrator
+    orch.system = system  # type: ignore[attr-defined]
+    orch.mcp_hub = system.mcp_hub  # type: ignore[attr-defined]
+    orch.task_runner = system.task_runner  # type: ignore[attr-defined]
+    orch.task_store = system.task_store  # type: ignore[attr-defined]
+    orch.skill_registry = system.skill_registry  # type: ignore[attr-defined]
+    orch.delegator = system.delegator  # type: ignore[attr-defined]
+    orch.scheduler = system.scheduler  # type: ignore[attr-defined]
+    orch.monitor_engine = system.monitor_engine  # type: ignore[attr-defined]
+    orch.conversation_tracker = system.conversation_tracker  # type: ignore[attr-defined]
+    orch.perceiver = system.perceiver  # type: ignore[attr-defined]
+    return orch
 
 
 def _help_text() -> str:
     return (
         "Commands:\n"
-        "  /help       Show this help message\n"
-        "  /tools      List registered observe and action tools\n"
-        "  /skills     List discovered declarative SKILL.md playbooks\n"
-        "  /schedules  List persistent scheduled/recurring tasks\n"
-        "  /monitors   List proactive monitors and recent events\n"
-        "  /tasks      List background tasks and status\n"
-        "  /cancel     Cancel active background task (or /cancel <id>)\n"
-        "  /config     Show active configuration (secrets redacted)\n"
-        "  /clear      Clear conversation history\n"
-        "  /exit       Quit J.A.R.V.I.S. (also /quit, exit, quit)"
+        "  /help          Show this help message\n"
+        "  /capabilities  Show live dynamic capability manifest\n"
+        "  /tools         List registered observe and action tools\n"
+        "  /skills        List discovered declarative SKILL.md playbooks\n"
+        "  /schedules     List persistent scheduled/recurring tasks\n"
+        "  /monitors      List proactive monitors and recent events\n"
+        "  /tasks         List background tasks and status\n"
+        "  /cancel        Cancel active background task (or /cancel <id>)\n"
+        "  /config        Show active configuration (secrets redacted)\n"
+        "  /clear         Clear conversation history\n"
+        "  /exit          Quit J.A.R.V.I.S. (also /quit, exit, quit)"
     )
 
 
@@ -364,6 +212,10 @@ def run_repl(
             continue
         if cmd == "/config":
             output_fn(json.dumps(config.safe_dict(), indent=2))
+            continue
+        if cmd == "/capabilities":
+            sys_obj = getattr(orchestrator, "system", None)
+            output_fn(json.dumps(sys_obj.capability_manifest(), indent=2) if sys_obj else "Unavailable.")
             continue
         if cmd == "/tools":
             obs = orchestrator.registry.observe_names()

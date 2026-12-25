@@ -48,7 +48,8 @@ project-src|src/runtime/__init__.py|Core runtime exports
 project-src|src/runtime/config.py|Environment and .env RuntimeConfig loader
 project-src|src/runtime/tools.py|ToolRegistry allow-list and ToolExecutionResult
 project-src|src/runtime/dispatcher.py|Validated, timeout-guarded ToolDispatcher
-project-src|src/runtime/orchestrator.py|JarvisOrchestrator multi-step execution loop
+project-src|src/runtime/orchestrator.py|JarvisOrchestrator multi-step execution loop (selector, skills, ConversationTracker)
+project-src|src/runtime/system_assembly.py|Milestone J unified JarvisSystem bootstrap shared by CLI, HUD, voice, scheduler, monitors
 project-src|src/runtime/approval.py|Interactive terminal approval handler
 project-src|src/runtime/memory_tools.py|Explicit memory_search, memory_save, and memory_correct tools
 project-src|src/skills/__init__.py|Milestone F dynamic SKILL.md registry exports
@@ -181,6 +182,7 @@ project-src|tests/test_milestone_f.py|Tests for Milestone F dynamic skills, memo
 project-src|tests/test_milestone_g.py|Tests for Milestone G monitors, adapters, events, notifications, security, and AgentLoop E2E
 project-src|tests/test_milestone_h.py|Tests for Milestone H ConversationTracker, vision/OCR consent, cue player, and barge-in
 project-src|tests/test_milestone_i.py|Failure-injection tests for Milestone I durability, idempotency, stagnation, MCP crash, router CB, bwrap
+project-src|tests/test_milestone_j.py|Unified operating-layer E2E tests for Milestone J assembly, selector, and dynamic MCP discovery
 
 # Pre-existing workspace directories (not created in Phase A, preserved)
 preexisting-dir|bin|Pre-existing workspace directory

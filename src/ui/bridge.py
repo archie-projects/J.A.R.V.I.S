@@ -680,6 +680,16 @@ class HudBridgeService:
             "voice_notifications_enabled": bool(self.runtime_config.voice_notifications_enabled),
             "conversation_active": bool(assistant_state in ("listening", "transcribing", "thinking", "speaking")),
             "conversation_context": self.conversation_tracker.snapshot() if self.conversation_tracker is not None else {},
+            "capabilities": (
+                self.orchestrator.system.capability_manifest()
+                if hasattr(self.orchestrator, "system") and hasattr(self.orchestrator.system, "capability_manifest")
+                else {
+                    "tools_total": len(self.orchestrator.registry),
+                    "skills": [s.get("name") for s in self._safe_list_skills()],
+                    "specialists": [p.get("name") for p in self._safe_list_specialists()],
+                    "monitors_count": len(self._safe_list_monitors()),
+                }
+            ),
         }
 
     def _safe_list_memories(

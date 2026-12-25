@@ -42,13 +42,8 @@ from src.runtime import (
     RuntimeConfig,
     ToolDispatcher,
     ToolRegistry,
-    build_provider,
+    assemble_jarvis_system,
     load_dotenv,
-    register_app_tools,
-    register_desktop_tools,
-    register_environment_tools,
-    register_memory_tools,
-    register_web_tools,
 )
 from src.ui import (
     AlreadyRunningError,
@@ -263,199 +258,86 @@ def main(argv: Sequence[str] | None = None) -> int:
         debug_override=args.debug or None,
     )
     voice_cfg = VoiceConfig.from_env(merged_env)
-    secrets = tuple(
-        s for s in (runtime_cfg.cloud_api_key, voice_cfg.elevenlabs_api_key) if s
+    extra_secrets = (voice_cfg.elevenlabs_api_key,) if voice_cfg.elevenlabs_api_key else ()
+
+    bridge_ref: dict[str, HudBridgeService] = {}
+
+    def _is_busy() -> bool:
+        b = bridge_ref.get("bridge")
+        return bool(b is not None and b._assistant_state in ("listening", "transcribing", "thinking", "speaking"))
+
+    cue_player = (
+        VoiceCuePlayer(
+            output_device=voice_cfg.output_device,
+            enabled=runtime_cfg.voice_notifications_enabled,
+            is_conversation_active_fn=_is_busy,
+        )
+        if runtime_cfg.monitors_enabled
+        else None
+    )
+    hud_ch = HudNotificationChannel(
+        emit_fn=lambda n: bridge_ref["bridge"].on_notification(n) if "bridge" in bridge_ref else None
+    )
+    voice_ch = VoiceNotificationChannel(
+        speak_fn=(
+            lambda txt: cue_player.play_alert(txt, critical=txt.lower().startswith("critical"))
+            if cue_player is not None
+            else False
+        ),
+        is_busy_fn=_is_busy,
     )
 
-    memory_store = MemoryStore(runtime_cfg.memory_db_path, secrets=secrets) if runtime_cfg.memory_enabled else None
-    audit_store = AuditStore(runtime_cfg.audit_db_path, secrets=secrets) if runtime_cfg.audit_enabled else None
-
-    provider = build_provider(runtime_cfg)
-    registry = ToolRegistry()
-    if memory_store is not None:
-        register_memory_tools(registry, memory_store, default_project=runtime_cfg.memory_project)
-    register_web_tools(registry, secrets=secrets)
-
-    context = ConversationContext(max_messages=runtime_cfg.max_history_messages)
-    dispatcher = ToolDispatcher(
-        registry,
-        timeout_seconds=runtime_cfg.tool_timeout_seconds,
-        secrets=secrets,
-        audit_store=audit_store,
+    system = assemble_jarvis_system(
+        runtime_cfg,
+        approval_handler=lambda req, out: (
+            bridge_ref["bridge"].make_approval_handler()(req, out)
+            if "bridge" in bridge_ref
+            else False
+        ),
+        register_desktop=not args.no_desktop_tools,
+        register_mcp=False if args.no_mcp else None,
+        extra_secrets=extra_secrets,
+        notification_channels=[hud_ch, CliNotificationChannel(), voice_ch],
+        is_conversation_active_fn=_is_busy,
+        on_monitor_update=lambda p: bridge_ref["bridge"].on_monitor_update(p) if "bridge" in bridge_ref else None,
+        on_schedules_update=lambda s: bridge_ref["bridge"].on_schedules_update(s) if "bridge" in bridge_ref else None,
+        on_specialist_event=lambda e: bridge_ref["bridge"].on_specialist_event(e) if "bridge" in bridge_ref else None,
     )
-    orchestrator = JarvisOrchestrator(
-        provider,
-        registry,
-        context=context,
-        dispatcher=dispatcher,
-        memory_store=memory_store,
-        memory_project=runtime_cfg.memory_project,
-        memory_max_items=runtime_cfg.memory_max_context_items,
-        memory_max_chars=runtime_cfg.memory_max_context_chars,
-        max_tool_steps=runtime_cfg.max_tool_steps,
-        tool_timeout_seconds=runtime_cfg.tool_timeout_seconds,
-    )
+    registry = system.registry
+    dispatcher = system.dispatcher
+    orchestrator = system.orchestrator
+    orchestrator.system = system  # type: ignore[attr-defined]
+    memory_store = system.memory_store
+    audit_store = system.audit_store
+    task_runner = system.task_runner
+    task_store = system.task_store
+    skill_registry = system.skill_registry
+    delegator = system.delegator
+    scheduler = system.scheduler
+    monitor_engine = system.monitor_engine
+    mcp_hub = system.mcp_hub
 
     bridge = HudBridgeService(
         orchestrator,
         runtime_config=runtime_cfg,
         voice_config=voice_cfg,
-        memory_store=memory_store,
-        audit_store=audit_store,
-    )
-
-    policy = PermissionPolicy(approval_handler=bridge.make_approval_handler())
-    desktop_obs = None
-    if not args.no_desktop_tools:
-        client = HypruseClient(binary=runtime_cfg.hypruse_bin)
-        desktop_obs, act = register_desktop_tools(registry, client=client, policy=policy)
-        register_app_tools(registry, observer=desktop_obs, actions=act)
-    register_environment_tools(registry, permission_policy=policy, secrets=secrets)
-
-    conversation_tracker = ConversationTracker()
-    cloud_vision = (
-        OpenAICompatVisionAdapter(
-            base_url=runtime_cfg.cloud_base_url,
-            model=runtime_cfg.cloud_model,
-            api_key=runtime_cfg.cloud_api_key,
-        )
-        if runtime_cfg.cloud_api_key and runtime_cfg.cloud_base_url
-        else None
-    )
-    perceiver = MultimodalPerceiver(
-        observer=desktop_obs,
-        consent=VisionConsentPolicy(cloud_vision_allowed=runtime_cfg.cloud_vision_consent),
-        cloud_adapter=cloud_vision,
-        conversation_tracker=conversation_tracker,
-    )
-    register_vision_tools(registry, perceiver)
-    bridge.conversation_tracker = conversation_tracker
-
-    skill_dirs = list(DEFAULT_SKILL_DIRS)
-    if runtime_cfg.skills_dir:
-        skill_dirs.insert(0, (Path(runtime_cfg.skills_dir).expanduser(), "configured"))
-    skill_registry = SkillRegistry(search_dirs=skill_dirs)
-    register_skill_tools(registry, skill_registry)
-
-    task_store: TaskStore | None = None
-    try:
-        task_store = TaskStore(runtime_cfg.tasks_db_path, secrets=secrets)
-    except Exception as exc:
-        logger.warning("TaskStore unavailable (running tasks in memory only): %s", exc)
-
-    agent_loop = AgentLoop(
-        provider,
-        registry,
-        dispatcher,
-        memory_store=memory_store,
-        memory_project=runtime_cfg.memory_project,
-        memory_max_items=runtime_cfg.memory_max_context_items,
-        memory_max_chars=runtime_cfg.memory_max_context_chars,
+        task_runner=task_runner,
         skill_registry=skill_registry,
-        conversation_tracker=conversation_tracker,
-        tool_selector=ToolSelector(registry, max_tools=runtime_cfg.max_tools_per_turn),
-        max_steps=max(runtime_cfg.max_tool_steps, 12),
-        secrets=secrets,
-    )
-    task_runner = AsyncTaskRunner(
-        agent_loop,
-        task_store=task_store,
-        audit_store=audit_store,
+        delegator=delegator,
+        scheduler=scheduler,
+        monitor_engine=monitor_engine,
+        conversation_tracker=system.conversation_tracker,
         memory_store=memory_store,
-        memory_project=runtime_cfg.memory_project,
-        max_concurrent=runtime_cfg.max_concurrent_tasks,
-        default_timeout_seconds=runtime_cfg.task_timeout_seconds,
-    )
-    register_task_tools(registry, task_runner)
-    bridge.set_task_runner(task_runner)
-
-    delegator = SpecialistDelegator(
-        provider,
-        registry,
         audit_store=audit_store,
-        secrets=secrets,
-        on_event=bridge.on_specialist_event,
     )
-    register_specialist_tools(registry, delegator)
+    bridge_ref["bridge"] = bridge
+    bridge.set_task_runner(task_runner)
     bridge.set_skill_registry(skill_registry)
     bridge.set_delegator(delegator)
-
-    scheduler: TaskScheduler | None = None
-    if runtime_cfg.scheduler_enabled:
-        def _dispatch_scheduled(rec) -> tuple[bool, str, str | None]:
-            t = task_runner.submit(
-                rec.goal,
-                metadata={
-                    "schedule_id": rec.schedule_id,
-                    "schedule_name": rec.name,
-                    "permission_scope": rec.permission_scope,
-                },
-            )
-            return True, f"Submitted task {t.task_id}", t.task_id
-
-        try:
-            scheduler = TaskScheduler(
-                runtime_cfg.schedules_db_path,
-                dispatch_fn=_dispatch_scheduled,
-                audit_store=audit_store,
-                on_update=bridge.on_schedules_update,
-            )
-            register_scheduler_tools(registry, scheduler, default_timezone=runtime_cfg.timezone)
-            bridge.set_scheduler(scheduler)
-        except Exception as exc:
-            logger.warning("Scheduler unavailable (continuing without scheduled jobs): %s", exc)
-            scheduler = None
-
-    monitor_engine: MonitorEngine | None = None
-    cue_player: VoiceCuePlayer | None = None
-    if runtime_cfg.monitors_enabled:
-        try:
-            mon_store = MonitorStore(runtime_cfg.monitors_db_path, secrets=secrets)
-            cue_player = VoiceCuePlayer(
-                output_device=voice_cfg.output_device,
-                enabled=runtime_cfg.voice_notifications_enabled,
-                is_conversation_active_fn=lambda: bridge._assistant_state in ("listening", "transcribing", "thinking", "speaking"),
-            )
-            hud_ch = HudNotificationChannel(emit_fn=bridge.on_notification)
-            voice_ch = VoiceNotificationChannel(
-                speak_fn=lambda txt: cue_player.play_alert(txt, critical=txt.lower().startswith("critical")),
-                is_busy_fn=lambda: bridge._assistant_state in ("listening", "transcribing", "thinking", "speaking"),
-            )
-            notifier = NotificationRouter(
-                mon_store,
-                [hud_ch, CliNotificationChannel(), voice_ch],
-                is_conversation_active_fn=lambda: bridge._assistant_state in ("listening", "transcribing", "thinking", "speaking"),
-            )
-            monitor_engine = MonitorEngine(
-                mon_store,
-                adapters=default_adapters(task_store=task_store, scheduler=scheduler, delegator=delegator),
-                notifier=notifier,
-                audit_store=audit_store,
-                dispatcher=dispatcher,
-                poll_interval_seconds=runtime_cfg.monitor_poll_seconds,
-                on_update=bridge.on_monitor_update,
-            )
-            register_monitor_tools(registry, monitor_engine)
-            bridge.set_monitor_engine(monitor_engine)
-        except Exception as exc:
-            logger.warning("Monitor engine unavailable (continuing without monitors): %s", exc)
-            monitor_engine = None
-
-    mcp_hub: McpClientHub | None = None
-    if not args.no_mcp and runtime_cfg.mcp_enabled and runtime_cfg.mcp_config_path.is_file():
-        try:
-            mcp_hub = McpClientHub.from_config_file(
-                runtime_cfg.mcp_config_path,
-                policy=policy,
-                secrets=secrets,
-            )
-            mcp_hub.start_enabled()
-            registered_mcp = mcp_hub.register_into(registry)
-            if registered_mcp:
-                logger.info("Registered %d external MCP tool(s).", len(registered_mcp))
-        except McpConfigError as exc:
-            logger.warning("MCP config error (continuing without MCP servers): %s", exc)
-            mcp_hub = None
+    if scheduler is not None:
+        bridge.set_scheduler(scheduler)
+    if monitor_engine is not None:
+        bridge.set_monitor_engine(monitor_engine)
 
     server = HudSocketServer(bridge, socket_path=sock_path, instance_lock=instance_lock)
     cleaned_up = False
@@ -470,30 +352,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 cue_player.stop_now()
             except Exception:
                 pass
-        if monitor_engine is not None:
-            try:
-                monitor_engine.stop()
-            except Exception as exc:
-                logger.warning("Monitor engine shutdown warning: %s", exc)
-        if scheduler is not None:
-            try:
-                scheduler.stop()
-            except Exception as exc:
-                logger.warning("Scheduler shutdown warning: %s", exc)
-        if mcp_hub is not None:
-            try:
-                mcp_hub.shutdown(registry=registry)
-            except Exception as exc:
-                logger.warning("MCP hub shutdown warning: %s", exc)
-        try:
-            task_runner.shutdown(wait=False)
-        except Exception as exc:
-            logger.warning("Task runner shutdown warning: %s", exc)
-        if task_store is not None:
-            try:
-                task_store.close()
-            except Exception:
-                pass
+        system.shutdown(wait_tasks=False)
         if bridge.pipecat_runtime is not None:
             try:
                 bridge.pipecat_runtime.shutdown()

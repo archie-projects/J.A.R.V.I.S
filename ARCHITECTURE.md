@@ -152,6 +152,30 @@ Backed by **Hypruse `0.17.0`** isolated in `~/Documents/J.A.R.V.I.S/tools/hyprus
 | **Milestone G** | Proactive monitoring (`src/monitors/`), filesystem/Git/web/GitHub-release/system/task adapters, deduped event engine, quiet-hours/cooldown notification router (CLI/HUD/Voice), HUD `MonitorsPanel.qml` | **Complete** |
 | **Milestone H** | Conversational context (`src/brain/conversation.py`), local-first multimodal perception (`src/vision/` + offline Tesseract OCR + consent-gated VL), dedicated `VoiceCuePlayer`, barge-in `interrupted` state, audio sink recovery, HUD vision/toast indicators | **Complete** |
 | **Milestone I** | Durable task checkpoints/idempotency (`PAUSED`/`INTERRUPTED`/`RESUMABLE`/`BLOCKED`), stagnation detection, tool-call budgets, circuit breakers (`src/agent/resilience.py`), capability-preserving `ProviderRouter`, MCP crash recovery, opt-in `bubblewrap` helper (`src/exec/sandbox.py`), HUD execution inspector | **Complete** |
+| **Milestone J** | Unified assembly layer (`src/runtime/system_assembly.py`), shared `ToolSelector`/`SkillRegistry`/`ConversationTracker` across foreground orchestrator & background `AgentLoop`, dynamic `capability_manifest()`, end-to-end architecture map & benchmarks | **Complete** |
+
+### 2.15 Milestone J Unified Personal AI Operating Layer
+
+```mermaid
+flowchart TD
+    U[User: Voice / CLI / HUD / Scheduler / Monitor] --> A["assemble_jarvis_system() (Single Canonical Bootstrap)"]
+    A --> CT[ConversationTracker + MemoryStore]
+    A --> SR[SkillRegistry Compact Index]
+    A --> TS[Dynamic ToolSelector]
+    TS --> R[ToolRegistry + MCP Client Hub + Hypruse + Vision + Files + Docs + Exec]
+    U --> O["JarvisOrchestrator (Foreground) / AgentLoop (AsyncTaskRunner)"]
+    CT --> O
+    SR --> O
+    TS --> O
+    O --> PR["ProviderRouter (Circuit Breaker + Capability-Aware Fallback)"]
+    O --> D["ToolDispatcher (Timeouts, Idempotency, PermissionPolicy, Approvals)"]
+    D --> AU[SQLite AuditStore]
+    D --> R
+```
+
+- **Single Assembly Point (`src/runtime/system_assembly.py`):** Eliminates ~300 lines of duplicated bootstrap wiring previously split between `cli.py` and `hud_server.py`. Both interfaces now share the exact same `JarvisSystem` instance, `ToolRegistry`, `ToolSelector`, `ConversationTracker`, `SkillRegistry`, `MemoryStore`, `AuditStore`, `McpClientHub`, `SpecialistDelegator`, `TaskScheduler`, and `MonitorEngine`.
+- **Foreground & Background Parity:** `JarvisOrchestrator` now uses dynamic `ToolSelector` (preventing prompt bloat from 60+ tool schemas), injects the compact `SkillRegistry` index, and shares `ConversationTracker` so references (`that file`, `continue`, `previous result`) persist cleanly across CLI, HUD, and voice turns.
+- **UI Separation:** `ui/quickshell/*.qml` remains cleanly decoupled from the backend over the 0600 NDJSON Unix socket (`src/ui/protocol.py`, `bridge.py`), which now exposes `capabilities` and `provider_health` for any HUD skin.
 
 ### 2.14 Milestone I Autonomous Execution, Reliability & Self-Recovery
 

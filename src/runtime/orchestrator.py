@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from dataclasses import dataclass, field
+from typing import Any
 
 from src.brain import ConversationContext, Message, ModelProvider, ProviderError, Role
 from src.memory import MemoryStore
@@ -42,6 +43,9 @@ class JarvisOrchestrator:
         memory_project: str | None = None,
         memory_max_items: int = 5,
         memory_max_chars: int = 800,
+        tool_selector: Any = None,
+        skill_registry: Any = None,
+        conversation_tracker: Any = None,
         max_tool_steps: int = 8,
         tool_timeout_seconds: float = 25.0,
     ) -> None:
@@ -56,11 +60,36 @@ class JarvisOrchestrator:
         self.memory_project = memory_project
         self.memory_max_items = max(0, int(memory_max_items))
         self.memory_max_chars = max(0, int(memory_max_chars))
+        self.tool_selector = tool_selector
+        self.skill_registry = skill_registry
+        self.conversation_tracker = conversation_tracker
         self.max_tool_steps = max(1, int(max_tool_steps))
 
     def _build_messages_with_memory(self, query: str) -> list[Message]:
-        """Inject bounded relevant memories transiently without polluting history."""
+        """Inject compact skill index, conversation context, and bounded memories transiently."""
         msgs = self.context.messages()
+        insert_at = 1 if msgs and msgs[0].role == Role.SYSTEM else 0
+
+        if self.skill_registry is not None and hasattr(self.skill_registry, "index_summary"):
+            try:
+                skill_idx = self.skill_registry.index_summary()
+            except Exception as exc:
+                logger.warning("Skill index warning in orchestrator: %s", exc)
+                skill_idx = ""
+            if skill_idx:
+                msgs.insert(insert_at, Message(role=Role.SYSTEM, content=skill_idx))
+                insert_at += 1
+
+        if self.conversation_tracker is not None and hasattr(self.conversation_tracker, "format_context_block"):
+            try:
+                convo_blk = self.conversation_tracker.format_context_block(query)
+            except Exception as exc:
+                logger.warning("ConversationTracker warning in orchestrator: %s", exc)
+                convo_blk = ""
+            if convo_blk:
+                msgs.insert(insert_at, Message(role=Role.SYSTEM, content=convo_blk))
+                insert_at += 1
+
         if self.memory_store is None or self.memory_max_items <= 0:
             return msgs
         try:
@@ -75,7 +104,6 @@ class JarvisOrchestrator:
             return msgs
         if not block:
             return msgs
-        insert_at = 1 if msgs and msgs[0].role == Role.SYSTEM else 0
         msgs.insert(insert_at, Message(role=Role.SYSTEM, content=block))
         return msgs
 
@@ -92,12 +120,19 @@ class JarvisOrchestrator:
             )
 
         self.context.add_user(user_text)
-        tool_specs = self.registry.specs()
+        if self.conversation_tracker is not None:
+            self.conversation_tracker.record_turn("user", user_text, source="orchestrator")
         trace: list[ToolExecutionResult] = []
         last_provider = self.provider.name
         last_model = self.provider.model
 
         for step in range(1, self.max_tool_steps + 1):
+            recent_txt = " ".join(r.tool for r in trace[-4:])
+            tool_specs = (
+                self.tool_selector.select(user_text, recent_context=recent_txt)
+                if self.tool_selector is not None
+                else self.registry.specs()
+            )
             try:
                 response = self.provider.generate(
                     self._build_messages_with_memory(user_text),
@@ -125,6 +160,8 @@ class JarvisOrchestrator:
             )
 
             if not response.tool_calls:
+                if self.conversation_tracker is not None and response.content:
+                    self.conversation_tracker.record_turn("assistant", response.content, source="orchestrator")
                 return TurnResult(
                     reply=response.content,
                     provider=last_provider,

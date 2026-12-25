@@ -8,12 +8,14 @@ from .dispatcher import ToolDispatcher
 from .env_tools import register_environment_tools
 from .memory_tools import register_memory_tools
 from .orchestrator import JarvisOrchestrator, TurnResult
+from .system_assembly import JarvisSystem, assemble_jarvis_system
 from .tools import RegisteredTool, ToolExecutionResult, ToolRegistry
 from .web_tools import register_web_tools
 
 __all__ = [
     "APPROVAL_PROMPT",
     "JarvisOrchestrator",
+    "JarvisSystem",
     "RegisteredTool",
     "RuntimeConfig",
     "ToolDispatcher",
@@ -21,6 +23,7 @@ __all__ = [
     "ToolRegistry",
     "TurnResult",
     "always_deny_approval_handler",
+    "assemble_jarvis_system",
     "build_provider",
     "load_dotenv",
     "make_terminal_approval_handler",
