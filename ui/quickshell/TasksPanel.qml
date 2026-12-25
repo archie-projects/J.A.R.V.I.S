@@ -89,6 +89,43 @@ ColumnLayout {
                     }
                     Text {
                         visible: isActive
+                        text: "PAUSE"
+                        color: Theme.cyan
+                        font.family: Theme.fontMono
+                        font.pixelSize: 9
+                        font.bold: true
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: panel.client.pauseTask(modelData.task_id)
+                        }
+                    }
+                    Text {
+                        visible: !isActive
+                        text: "RETRY"
+                        color: Theme.iceBlue
+                        font.family: Theme.fontMono
+                        font.pixelSize: 9
+                        font.bold: true
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: panel.client.retryTask(modelData.task_id)
+                        }
+                    }
+                    Text {
+                        text: "INFO"
+                        color: Theme.textSecondary
+                        font.family: Theme.fontMono
+                        font.pixelSize: 9
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: panel.client.inspectTask(modelData.task_id)
+                        }
+                    }
+                    Text {
+                        visible: isActive
                         text: "CANCEL"
                         color: Theme.warn
                         font.family: Theme.fontMono
@@ -138,6 +175,73 @@ ColumnLayout {
                     maximumLineCount: 3
                     elide: Text.ElideRight
                 }
+                Text {
+                    Layout.fillWidth: true
+                    visible: !!(modelData.budget && modelData.budget.max_steps) || !!modelData.has_uncertain_mutation
+                    text: (modelData.has_uncertain_mutation ? "⚠ uncertain mutation · " : "") +
+                          "verify=" + (modelData.verification_state || "attempted") +
+                          (modelData.budget && modelData.budget.max_steps
+                              ? " · steps " + (modelData.budget.steps_used || 0) + "/" + modelData.budget.max_steps +
+                                " · calls " + (modelData.budget.tool_calls_used || 0) + "/" + (modelData.budget.max_tool_calls || 40)
+                              : "")
+                    color: modelData.has_uncertain_mutation ? Theme.warn : Theme.textMuted
+                    font.family: Theme.fontMono
+                    font.pixelSize: 8
+                    elide: Text.ElideRight
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        visible: !!panel.client.selectedTaskDetail
+        Layout.fillWidth: true
+        radius: 8
+        color: "#22142856"
+        border.color: Theme.borderCyan
+        implicitHeight: inspCol.implicitHeight + 12
+
+        ColumnLayout {
+            id: inspCol
+            anchors.fill: parent
+            anchors.margins: 6
+            spacing: 2
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    text: "INSPECTOR · " + (panel.client.selectedTaskDetail ? panel.client.selectedTaskDetail.task_id : "")
+                    color: Theme.cyan
+                    font.family: Theme.fontMono
+                    font.pixelSize: 9
+                    font.bold: true
+                }
+                Item { Layout.fillWidth: true }
+                Text {
+                    text: "×"
+                    color: Theme.textMuted
+                    font.family: Theme.fontMono
+                    font.pixelSize: 11
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: panel.client.selectedTaskDetail = null
+                    }
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: panel.client.selectedTaskDetail
+                    ? ("status=" + panel.client.selectedTaskDetail.status +
+                       " · verify=" + panel.client.selectedTaskDetail.verification_state +
+                       " · provider=" + (panel.client.selectedTaskDetail.provider || "-") +
+                       ((panel.client.selectedTaskDetail.recovery_events && panel.client.selectedTaskDetail.recovery_events.length)
+                           ? "\nrecovery: " + panel.client.selectedTaskDetail.recovery_events.slice(-3).join(", ")
+                           : ""))
+                    : ""
+                color: Theme.textSecondary
+                font.family: Theme.fontMono
+                font.pixelSize: 8
+                wrapMode: Text.Wrap
             }
         }
     }

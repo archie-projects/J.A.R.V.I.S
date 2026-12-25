@@ -105,7 +105,8 @@ project-src|src/agent/tool_selector.py|Dynamic scalable ToolSelector preventing 
 project-src|src/agent/store.py|SQLite TaskStore persisting sanitized task state and evidence
 project-src|src/agent/loop.py|General AgentLoop (Understand->Plan->Select->Execute->Observe->Verify->Replan)
 project-src|src/agent/runner.py|Non-blocking concurrent AsyncTaskRunner with cancellation and summaries
-project-src|src/agent/task_tools.py|task_start/list/status/cancel/continue tools for voice and text interfaces
+project-src|src/agent/task_tools.py|task_start/list/status/cancel/pause/retry/continue tools for voice and text interfaces
+project-src|src/agent/resilience.py|Milestone I CircuitBreaker, classify_failure, make_action_idempotency_key
 project-src|src/web/__init__.py|Milestone D stdlib web research package exports
 project-src|src/web/security.py|SSRF-safe public HTTP/HTTPS URL validator blocking private/loopback IPs
 project-src|src/web/extractor.py|Stdlib HTML readable-text, heading, and link extractor
@@ -123,6 +124,7 @@ project-src|src/system/inspector.py|OS, kernel, CPU, RAM, GPU, storage, processe
 project-src|src/exec/__init__.py|Structured command and Python execution exports
 project-src|src/exec/policy.py|Risk classifier (read_only, mutating, high_risk, deny; detects operators/paths/priv-esc)
 project-src|src/exec/runner.py|Bounded process-group command and Python runner (not a container sandbox)
+project-src|src/exec/sandbox.py|Opt-in Linux bubblewrap (bwrap) namespace isolation helper and probe
 project-ui|ui/quickshell/TasksPanel.qml|Compact HUD panel showing live background tasks, progress, approvals, cancel
 project-ui|ui/quickshell/MonitorsPanel.qml|Compact HUD panel for proactive monitors, recent events, severity, pause/resume/run
 project-src|src/interfaces/__init__.py|Interface exports
@@ -178,6 +180,7 @@ project-src|tests/test_milestone_e.py|Tests for Milestone E filesystem, document
 project-src|tests/test_milestone_f.py|Tests for Milestone F dynamic skills, memory provenance, specialists, scheduler, and HUD IPC
 project-src|tests/test_milestone_g.py|Tests for Milestone G monitors, adapters, events, notifications, security, and AgentLoop E2E
 project-src|tests/test_milestone_h.py|Tests for Milestone H ConversationTracker, vision/OCR consent, cue player, and barge-in
+project-src|tests/test_milestone_i.py|Failure-injection tests for Milestone I durability, idempotency, stagnation, MCP crash, router CB, bwrap
 
 # Pre-existing workspace directories (not created in Phase A, preserved)
 preexisting-dir|bin|Pre-existing workspace directory

@@ -17,7 +17,11 @@ class TaskStatus(str, Enum):
 
     QUEUED = "queued"
     RUNNING = "running"
+    PAUSED = "paused"
     WAITING_APPROVAL = "waiting_for_approval"
+    INTERRUPTED = "interrupted"
+    RESUMABLE = "resumable"
+    BLOCKED = "blocked"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
@@ -29,6 +33,13 @@ TERMINAL_TASK_STATUSES: frozenset[TaskStatus] = frozenset({
     TaskStatus.FAILED,
     TaskStatus.CANCELLED,
     TaskStatus.TIMED_OUT,
+})
+
+RESUMABLE_TASK_STATUSES: frozenset[TaskStatus] = frozenset({
+    TaskStatus.PAUSED,
+    TaskStatus.INTERRUPTED,
+    TaskStatus.RESUMABLE,
+    TaskStatus.BLOCKED,
 })
 
 
@@ -48,10 +59,12 @@ class PlanStep:
 
     index: int
     description: str
-    status: str = "pending"  # pending | running | done | failed | skipped
+    status: str = "pending"  # pending | running | done | failed | skipped | blocked
     tool_hint: str = ""
     evidence: str = ""
     error: str | None = None
+    depends_on: tuple[int, ...] = ()
+    idempotency_key: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -61,10 +74,14 @@ class PlanStep:
             "tool_hint": self.tool_hint,
             "evidence": self.evidence,
             "error": self.error,
+            "depends_on": list(self.depends_on),
+            "idempotency_key": self.idempotency_key,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "PlanStep":
+        raw_deps = data.get("depends_on") or ()
+        deps = tuple(int(x) for x in raw_deps if isinstance(x, (int, str)) and str(x).isdigit())
         return cls(
             index=int(data.get("index", 0)),
             description=str(data.get("description") or ""),
@@ -72,6 +89,8 @@ class PlanStep:
             tool_hint=str(data.get("tool_hint") or ""),
             evidence=str(data.get("evidence") or ""),
             error=str(data["error"]) if data.get("error") is not None else None,
+            depends_on=deps,
+            idempotency_key=str(data.get("idempotency_key") or ""),
         )
 
 
@@ -149,10 +168,18 @@ class AgentTask:
     model: str = ""
     parent_task_id: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    executed_mutation_keys: tuple[str, ...] = ()
+    recovery_events: tuple[str, ...] = ()
+    budget: dict[str, Any] = field(default_factory=dict)
+    checkpoint_note: str = ""
 
     @property
     def is_terminal(self) -> bool:
         return self.status in TERMINAL_TASK_STATUSES
+
+    @property
+    def is_resumable(self) -> bool:
+        return self.status in RESUMABLE_TASK_STATUSES
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -176,6 +203,10 @@ class AgentTask:
             "model": self.model,
             "parent_task_id": self.parent_task_id,
             "metadata": self.metadata,
+            "executed_mutation_keys": list(self.executed_mutation_keys),
+            "recovery_events": list(self.recovery_events),
+            "budget": dict(self.budget),
+            "checkpoint_note": self.checkpoint_note,
         }
 
     def brief(self) -> dict[str, Any]:
@@ -192,4 +223,10 @@ class AgentTask:
             "result_summary": self.result_summary[:240],
             "error": self.error[:160] if self.error else None,
             "updated_at": self.updated_at,
+            "recovery_events": list(self.recovery_events[-4:]),
+            "budget": dict(self.budget),
+            "plan_count": len(self.plan),
+            "has_uncertain_mutation": bool(self.executed_mutation_keys and self.status == TaskStatus.INTERRUPTED),
+            "provider": self.provider,
+            "model": self.model,
         }

@@ -285,14 +285,37 @@ class McpClientHub:
                         declined=True,
                     )
 
+            is_read_only = (
+                info.name in cfg.read_only_tools
+                or (cfg.trust_level.value != "untrusted" and info.read_only_hint)
+            )
+
             with self._lock:
                 client = self._clients.get(cfg.name)
             if client is None or not client.is_running:
-                return ToolExecutionResult(
-                    ok=False,
-                    tool=info.qualified_name,
-                    error=f"MCP server '{cfg.name}' is not running.",
-                )
+                # Only auto-restart automatically for read-only calls; never blindly replay mutations!
+                if is_read_only:
+                    try:
+                        status = self.start_server(cfg.name)
+                    except Exception:
+                        status = None
+                    with self._lock:
+                        client = self._clients.get(cfg.name)
+                    if status is None or client is None or not client.is_running:
+                        return ToolExecutionResult(
+                            ok=False,
+                            tool=info.qualified_name,
+                            error=f"MCP server '{cfg.name}' is not running and automatic restart failed.",
+                        )
+                else:
+                    return ToolExecutionResult(
+                        ok=False,
+                        tool=info.qualified_name,
+                        error=(
+                            f"MCP server '{cfg.name}' is not running. Refusing automatic restart+replay "
+                            "for non-read-only tool; restart server explicitly and verify state."
+                        ),
+                    )
 
             mcp_res: McpToolResult = client.call_tool(
                 info.name,
@@ -300,6 +323,19 @@ class McpClientHub:
                 timeout=cfg.timeout_seconds,
                 wrap_untrusted=True,
             )
+            # Detect crash mid-call and mark server status honestly so future calls know.
+            if not mcp_res.ok and not client.is_running:
+                with self._lock:
+                    prev_st = self._statuses.get(cfg.name)
+                    if prev_st is not None:
+                        self._statuses[cfg.name] = McpServerStatus(
+                            name=cfg.name,
+                            state="error",
+                            enabled=cfg.enabled,
+                            trust_level=cfg.trust_level.value,
+                            tool_count=prev_st.tool_count,
+                            last_error=f"MCP server exited during '{info.name}'",
+                        )
             clean_err = (
                 redact_audit_text(mcp_res.error, extra_secrets=self._secrets)
                 if mcp_res.error

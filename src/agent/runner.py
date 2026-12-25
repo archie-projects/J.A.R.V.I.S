@@ -62,6 +62,7 @@ class AsyncTaskRunner:
         self._lock = threading.Lock()
         self._tasks: dict[str, AgentTask] = {}
         self._cancel_events: dict[str, threading.Event] = {}
+        self._pause_events: dict[str, threading.Event] = {}
         self._futures: dict[str, Future[AgentTask]] = {}
         self._order: list[str] = []
         self._executor = ThreadPoolExecutor(
@@ -145,6 +146,7 @@ class AsyncTaskRunner:
         timeout_seconds: float | None = None,
         parent_task_id: str | None = None,
         prior_context: str = "",
+        skip_mutation_keys: frozenset[str] = frozenset(),
         metadata: dict[str, Any] | None = None,
     ) -> AgentTask:
         """Queue a goal for immediate non-blocking background execution."""
@@ -163,9 +165,11 @@ class AsyncTaskRunner:
             created_at=now,
             updated_at=now,
             parent_task_id=parent_task_id,
+            executed_mutation_keys=tuple(sorted(skip_mutation_keys)),
             metadata=dict(metadata or {}),
         )
         cancel_ev = threading.Event()
+        pause_ev = threading.Event()
         eff_timeout = (
             float(timeout_seconds)
             if timeout_seconds is not None and timeout_seconds > 0
@@ -174,10 +178,19 @@ class AsyncTaskRunner:
 
         with self._lock:
             self._cancel_events[task_id] = cancel_ev
+            self._pause_events[task_id] = pause_ev
         self._publish(task)
         self._audit(task, AuditStatus.ALLOWED, f"Submitted task {task_id}: {clean_goal[:120]}")
 
-        fut = self._executor.submit(self._run_worker, task, cancel_ev, eff_timeout, prior_context)
+        fut = self._executor.submit(
+            self._run_worker,
+            task,
+            cancel_ev,
+            pause_ev,
+            eff_timeout,
+            prior_context,
+            skip_mutation_keys,
+        )
         with self._lock:
             self._futures[task_id] = fut
         return task
@@ -186,16 +199,20 @@ class AsyncTaskRunner:
         self,
         task: AgentTask,
         cancel_ev: threading.Event,
+        pause_ev: threading.Event,
         timeout_seconds: float,
         prior_context: str,
+        skip_mutation_keys: frozenset[str] = frozenset(),
     ) -> AgentTask:
         token = _ACTIVE_TASK_ID.set(task.task_id)
         try:
             final = self.loop.run(
                 task,
                 cancel_event=cancel_ev,
+                pause_event=pause_ev,
                 timeout_seconds=timeout_seconds,
                 prior_context=prior_context,
+                skip_mutation_keys=skip_mutation_keys,
                 on_progress=self._publish,
             )
         except Exception as exc:
@@ -214,6 +231,7 @@ class AsyncTaskRunner:
             _ACTIVE_TASK_ID.reset(token)
             with self._lock:
                 self._cancel_events.pop(task.task_id, None)
+                self._pause_events.pop(task.task_id, None)
 
         audit_map = {
             TaskStatus.COMPLETED: AuditStatus.SUCCEEDED,
@@ -315,8 +333,36 @@ class AsyncTaskRunner:
             self.cancel_task(t.task_id)
         return len(active)
 
+    def pause_task(self, task_id: str | None = None) -> AgentTask | None:
+        """Pause a running task cleanly at the next step boundary."""
+        target = self.get_task(task_id) if task_id else self.latest_task(active_only=True)
+        if target is None or target.is_terminal:
+            return None
+        with self._lock:
+            ev = self._pause_events.get(target.task_id)
+        if ev is not None:
+            ev.set()
+        paused = replace(
+            target,
+            status=TaskStatus.PAUSED,
+            current_step="Pause requested (checkpointing at step boundary)",
+            updated_at=utc_now_iso(),
+        )
+        self._publish(paused)
+        return paused
+
+    def retry_task(self, task_id: str | None = None) -> AgentTask | None:
+        """Retry a failed/timed-out/blocked task while preserving mutation idempotency."""
+        prev = self.get_task(task_id) if task_id else self.latest_task(active_only=False)
+        if prev is None:
+            return None
+        return self.resume_task(
+            prev.task_id,
+            instruction=f"Retry task carefully (skip already-executed mutations): {prev.goal}",
+        )
+
     def resume_task(self, task_id: str | None = None, instruction: str = "") -> AgentTask | None:
-        """Submit a continuation task seeded with the previous task's verified evidence."""
+        """Submit a continuation task carrying checkpoint evidence & mutation idempotency keys."""
         prev = self.get_task(task_id) if task_id else self.latest_task(active_only=False)
         if prev is None:
             return None
@@ -324,11 +370,18 @@ class AsyncTaskRunner:
             f"- Step {e.step_number} {e.tool_name} [{e.outcome.value}]: {e.summary}"
             for e in prev.evidence[-8:]
         ]
+        mut_note = ""
+        if prev.executed_mutation_keys:
+            mut_note = (
+                f"\nAlready-executed mutation keys (DO NOT blindly replay; verify state first): "
+                f"{', '.join(prev.executed_mutation_keys)}"
+            )
         prior = (
             f"Previous task id={prev.task_id} status={prev.status.value} "
             f"verification={prev.verification_state.value}\n"
             f"Previous goal: {prev.goal}\n"
             f"Previous summary: {prev.result_summary}\n"
+            f"Checkpoint note: {prev.checkpoint_note}{mut_note}\n"
             "Evidence:\n" + ("\n".join(ev_lines) if ev_lines else "- none")
         )
         new_goal = instruction.strip() or f"Continue previous task: {prev.goal}"
@@ -336,6 +389,7 @@ class AsyncTaskRunner:
             new_goal,
             parent_task_id=prev.task_id,
             prior_context=prior,
+            skip_mutation_keys=frozenset(prev.executed_mutation_keys),
         )
 
     def wait_for_task(self, task_id: str, *, timeout: float = 30.0) -> AgentTask | None:

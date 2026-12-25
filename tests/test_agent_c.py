@@ -437,7 +437,8 @@ class TestAsyncTaskRunnerAndIntegration(unittest.TestCase):
             reloaded = s2.get("orphan1")
             self.assertIsNotNone(reloaded)
             assert reloaded is not None
-            self.assertEqual(reloaded.status, TaskStatus.FAILED)
+            # Milestone I marks zero-mutation orphaned tasks as RESUMABLE (never blind FAILED).
+            self.assertEqual(reloaded.status, TaskStatus.RESUMABLE)
             s2.close()
 
 

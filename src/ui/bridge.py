@@ -657,6 +657,11 @@ class HudBridgeService:
             "hud_visible": hud_visible,
             "provider": self.orchestrator.provider.name,
             "model": self.orchestrator.provider.model,
+            "provider_health": (
+                self.orchestrator.provider.health()
+                if hasattr(self.orchestrator.provider, "health")
+                else {"active_provider": self.orchestrator.provider.name, "active_model": self.orchestrator.provider.model}
+            ),
             "tools_count": len(self.orchestrator.registry),
             "voice": self.voice_status(),
             "conversation": convo,
@@ -879,6 +884,22 @@ class HudBridgeService:
             if task is None:
                 return {"type": "error", "error": "No matching active task to cancel."}
             return {"type": "task_cancelled", "task": task.brief()}
+
+        if mtype == "task_pause":
+            if self.task_runner is None:
+                return {"type": "error", "error": "Task runner is not initialized."}
+            task = self.task_runner.pause_task(msg.get("task_id"))
+            if task is None:
+                return {"type": "error", "error": "No matching active task to pause."}
+            return {"type": "tasks_updated", "tasks": self._safe_list_tasks()}
+
+        if mtype == "task_retry":
+            if self.task_runner is None:
+                return {"type": "error", "error": "Task runner is not initialized."}
+            task = self.task_runner.retry_task(msg.get("task_id"))
+            if task is None:
+                return {"type": "error", "error": "No task found to retry."}
+            return {"type": "task_started", "task": task.brief()}
 
         if mtype == "task_continue":
             if self.task_runner is None:

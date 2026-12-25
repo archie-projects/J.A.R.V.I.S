@@ -24,6 +24,7 @@ from .models import (
     VerificationState,
     utc_now_iso,
 )
+from .resilience import classify_failure, make_action_idempotency_key
 from .tool_selector import ToolSelector
 
 logger = logging.getLogger(__name__)
@@ -157,6 +158,7 @@ class AgentLoop:
         conversation_tracker: Any = None,
         tool_selector: ToolSelector | None = None,
         max_steps: int = 12,
+        max_tool_calls: int = 40,
         max_replans: int = 3,
         max_parallel_reads: int = 4,
         max_tools_per_turn: int = 24,
@@ -174,6 +176,7 @@ class AgentLoop:
         self.conversation_tracker = conversation_tracker
         self.tool_selector = tool_selector or ToolSelector(registry, max_tools=max_tools_per_turn)
         self.max_steps = max(1, int(max_steps))
+        self.max_tool_calls = max(1, int(max_tool_calls))
         self.max_replans = max(0, int(max_replans))
         self.max_parallel_reads = max(1, int(max_parallel_reads))
         self._secrets = secrets
@@ -242,8 +245,11 @@ class AgentLoop:
         calls: Sequence[ToolCall],
         *,
         cancel_event: threading.Event,
-    ) -> list[tuple[ToolCall, ToolExecutionResult, bool]]:
-        """Execute independent read-only calls in parallel; actions sequentially."""
+        executed_mutations: set[str],
+        declined_keys: set[str],
+        recovery_events: list[str],
+    ) -> list[tuple[ToolCall, ToolExecutionResult, bool, str]]:
+        """Execute independent read-only calls in parallel; actions sequentially with idempotency."""
         if cancel_event.is_set():
             return []
 
@@ -259,19 +265,53 @@ class AgentLoop:
                     idx = future_map[fut]
                     results[idx] = fut.result()
             return [
-                (calls[i], results[i], True)  # type: ignore[misc]
+                (calls[i], results[i], True, "")  # type: ignore[misc]
                 for i in range(len(calls))
                 if results[i] is not None
             ]
 
-        out: list[tuple[ToolCall, ToolExecutionResult, bool]] = []
+        out: list[tuple[ToolCall, ToolExecutionResult, bool, str]] = []
         for call in calls:
             if cancel_event.is_set():
                 break
             entry = self.registry.get(call.name)
             is_obs = bool(entry is not None and not entry.is_action)
+            idem_key = "" if is_obs else make_action_idempotency_key(call.name, call.arguments)
+
+            # Never auto-retry a declined approval action.
+            if idem_key and idem_key in declined_keys:
+                res = ToolExecutionResult(
+                    ok=False,
+                    tool=call.name,
+                    error=f"Action '{call.name}' was already declined by the user; refusing repeat request.",
+                    refused=True,
+                    declined=True,
+                )
+                recovery_events.append(f"terminal_decline:{call.name}")
+                out.append((call, res, False, idem_key))
+                continue
+
+            # Idempotency guard: never blindly replay a previously executed mutation!
+            if idem_key and idem_key in executed_mutations:
+                res = ToolExecutionResult(
+                    ok=False,
+                    tool=call.name,
+                    error=(
+                        f"Idempotency guard: mutating action '{call.name}' ({idem_key}) was already executed. "
+                        "Observe/verify real state instead of blindly replaying it."
+                    ),
+                    refused=True,
+                )
+                recovery_events.append(f"idempotency_skip:{call.name}")
+                out.append((call, res, False, idem_key))
+                continue
+
             res = self.dispatcher.dispatch(call)
-            out.append((call, res, is_obs))
+            if not is_obs and res.ok and idem_key:
+                executed_mutations.add(idem_key)
+            if res.declined and idem_key:
+                declined_keys.add(idem_key)
+            out.append((call, res, is_obs, idem_key))
             # Stop immediately on hard security denial so we never run follow-up guesses.
             if res.refused and not res.declined:
                 break
@@ -282,16 +322,36 @@ class AgentLoop:
         task: AgentTask,
         *,
         cancel_event: threading.Event | None = None,
+        pause_event: threading.Event | None = None,
         timeout_seconds: float | None = None,
         prior_context: str = "",
+        skip_mutation_keys: frozenset[str] = frozenset(),
         on_progress: ProgressCallback | None = None,
         context: ConversationContext | None = None,
     ) -> AgentTask:
         """Execute `task` through the general multi-step loop and return final AgentTask."""
         cancel = cancel_event or threading.Event()
-        deadline = (time.monotonic() + float(timeout_seconds)) if timeout_seconds else None
+        pause = pause_event or threading.Event()
+        t_start = time.monotonic()
+        deadline = (t_start + float(timeout_seconds)) if timeout_seconds else None
 
         now = utc_now_iso()
+        executed_mutations: set[str] = set(task.executed_mutation_keys) | set(skip_mutation_keys)
+        declined_keys: set[str] = set()
+        recovery_events: list[str] = list(task.recovery_events)
+        recent_fingerprints: list[str] = []
+        tool_calls_used = 0
+
+        def _budget(steps_used: int) -> dict[str, Any]:
+            return {
+                "steps_used": steps_used,
+                "max_steps": self.max_steps,
+                "tool_calls_used": tool_calls_used,
+                "max_tool_calls": self.max_tool_calls,
+                "elapsed_seconds": round(time.monotonic() - t_start, 2),
+                "timeout_seconds": float(timeout_seconds) if timeout_seconds else None,
+            }
+
         current = replace(
             task,
             status=TaskStatus.RUNNING,
@@ -301,6 +361,7 @@ class AgentLoop:
             current_step="Understanding goal and selecting capabilities",
             provider=self.provider.name,
             model=self.provider.model,
+            budget=_budget(0),
         )
         if on_progress:
             on_progress(current)
@@ -329,6 +390,7 @@ class AgentLoop:
             steps_used: int,
             error: str | None = None,
             progress: float | None = None,
+            checkpoint_note: str = "",
         ) -> AgentTask:
             end_ts = utc_now_iso()
             vstate = _overall_verification_state(evidence_list, status=status)
@@ -343,11 +405,15 @@ class AgentLoop:
                 result_summary=redact_audit_text(summary, extra_secrets=self._secrets),
                 error=redact_audit_text(error, extra_secrets=self._secrets) if error else None,
                 updated_at=end_ts,
-                finished_at=end_ts,
+                finished_at=end_ts if status not in (TaskStatus.PAUSED, TaskStatus.RESUMABLE, TaskStatus.INTERRUPTED) else None,
                 steps_used=steps_used,
                 replan_count=replan_count,
                 provider=last_provider,
                 model=last_model,
+                executed_mutation_keys=tuple(sorted(executed_mutations)),
+                recovery_events=tuple(recovery_events[-25:]),
+                budget=_budget(steps_used),
+                checkpoint_note=checkpoint_note or current.checkpoint_note,
             )
             if on_progress:
                 on_progress(final_task)
@@ -359,6 +425,22 @@ class AgentLoop:
                     TaskStatus.CANCELLED,
                     f"Task cancelled after {step - 1} step(s).",
                     steps_used=step - 1,
+                )
+            if pause.is_set():
+                recovery_events.append(f"paused_at_step:{step - 1}")
+                return _finish(
+                    TaskStatus.PAUSED,
+                    f"Task paused cleanly after {step - 1} step(s). Resume when ready.",
+                    steps_used=step - 1,
+                    checkpoint_note="Paused cleanly at step boundary.",
+                )
+            if tool_calls_used >= self.max_tool_calls:
+                recovery_events.append("budget_exhausted:tool_calls")
+                return _finish(
+                    TaskStatus.BLOCKED,
+                    f"Stopped after reaching tool-call budget ({self.max_tool_calls}).",
+                    steps_used=step - 1,
+                    error="tool_call_budget_exceeded",
                 )
             if deadline is not None and time.monotonic() >= deadline:
                 return _finish(
@@ -379,6 +461,9 @@ class AgentLoop:
                 current_step=f"Step {step}/{self.max_steps}: reasoning with {len(selected_tools)} tools",
                 plan=tuple(plan_steps),
                 evidence=tuple(evidence_list),
+                executed_mutation_keys=tuple(sorted(executed_mutations)),
+                recovery_events=tuple(recovery_events[-25:]),
+                budget=_budget(step),
                 updated_at=utc_now_iso(),
             )
             if on_progress:
@@ -390,6 +475,8 @@ class AgentLoop:
                     tools=selected_tools if selected_tools else None,
                 )
             except ProviderError as exc:
+                kind = classify_failure(str(exc))
+                recovery_events.append(f"provider_error:{kind}")
                 return _finish(
                     TaskStatus.FAILED,
                     f"Could not reach AI provider '{exc.provider}': {exc}",
@@ -426,7 +513,14 @@ class AgentLoop:
             if on_progress:
                 on_progress(current)
 
-            batch_outcomes = self._execute_batch(response.tool_calls, cancel_event=cancel)
+            batch_outcomes = self._execute_batch(
+                response.tool_calls,
+                cancel_event=cancel,
+                executed_mutations=executed_mutations,
+                declined_keys=declined_keys,
+                recovery_events=recovery_events,
+            )
+            tool_calls_used += len(batch_outcomes)
             if cancel.is_set() and not batch_outcomes:
                 return _finish(
                     TaskStatus.CANCELLED,
@@ -436,7 +530,7 @@ class AgentLoop:
 
             step_had_hard_deny = False
             step_failed_msgs: list[str] = []
-            for call, res, is_obs in batch_outcomes:
+            for call, res, is_obs, idem_key in batch_outcomes:
                 ev = classify_step_evidence(
                     step,
                     call,
@@ -445,14 +539,17 @@ class AgentLoop:
                     secrets=self._secrets,
                 )
                 evidence_list.append(ev)
+                prev_idx = plan_steps[-1].index if plan_steps else 0
                 plan_steps.append(
                     PlanStep(
-                        index=len(plan_steps) + 1,
+                        index=prev_idx + 1,
                         description=f"{call.name}({ev.arguments_summary})",
-                        status="done" if res.ok else "failed",
+                        status="done" if res.ok else ("blocked" if res.refused else "failed"),
                         tool_hint=call.name,
                         evidence=ev.summary,
                         error=ev.error,
+                        depends_on=(prev_idx,) if (prev_idx and not is_obs) else (),
+                        idempotency_key=idem_key,
                     )
                 )
                 ctx.add_tool_result(
@@ -461,7 +558,23 @@ class AgentLoop:
                     content=res.to_json(),
                 )
 
+                fp = f"{call.name}|{ev.arguments_summary[:60]}|{res.ok}|{(ev.error or ev.summary)[:40]}"
+                recent_fingerprints.append(fp)
+                if len(recent_fingerprints) >= 3 and len(set(recent_fingerprints[-3:])) == 1:
+                    recovery_events.append(f"stagnation_detected:{call.name}")
+                    return _finish(
+                        TaskStatus.BLOCKED,
+                        f"Stopped safely due to stagnation: '{call.name}' repeated 3 identical times without progress.",
+                        steps_used=step,
+                        error="stagnation_detected",
+                    )
+
                 if res.refused and not res.declined:
+                    # Idempotency skip tells the agent to re-observe instead of halting the whole task;
+                    # true policy denials stop safely immediately.
+                    if "Idempotency guard:" in str(res.error or ""):
+                        step_failed_msgs.append(str(res.error))
+                        continue
                     step_had_hard_deny = True
                     return _finish(
                         TaskStatus.FAILED,
@@ -471,27 +584,34 @@ class AgentLoop:
                     )
 
                 if not res.ok:
+                    fkind = classify_failure(ev.error, refused=res.refused, declined=res.declined)
+                    recovery_events.append(f"tool_failure:{call.name}:{fkind}")
                     sig = f"{call.name}:{ev.arguments_summary}"
                     failure_counts[sig] = failure_counts.get(sig, 0) + 1
                     if res.declined:
                         step_failed_msgs.append(
-                            f"User declined approval for '{call.name}'. Do not repeat it; adapt or report honestly."
+                            f"User declined approval for '{call.name}'. This denial is terminal for that action; adapt or report honestly."
+                        )
+                    elif fkind == "stale_ref":
+                        step_failed_msgs.append(
+                            f"'{call.name}' hit a stale reference ({ev.error}). Re-observe current desktop/page state before retrying."
                         )
                     elif failure_counts[sig] >= 2:
                         step_failed_msgs.append(
                             f"'{call.name}' with the same arguments failed {failure_counts[sig]} times ({ev.error}). "
-                            "Stop repeating it, re-observe state, pick a different tool/approach, or report failure."
+                            "Stop repeating it, pick an alternative tool/approach, or report failure."
                         )
                     else:
                         step_failed_msgs.append(
-                            f"'{call.name}' failed ({ev.error}). Replan using observable evidence."
+                            f"'{call.name}' failed [{fkind}] ({ev.error}). Replan using observable evidence."
                         )
 
             if not step_had_hard_deny and step_failed_msgs:
                 replan_count += 1
+                recovery_events.append(f"replan:{replan_count}")
                 if replan_count > self.max_replans:
                     return _finish(
-                        TaskStatus.FAILED,
+                        TaskStatus.BLOCKED,
                         "Stopped after reaching the replan limit following repeated tool failures.",
                         steps_used=step,
                         error="; ".join(step_failed_msgs),
@@ -502,6 +622,9 @@ class AgentLoop:
                 current,
                 plan=tuple(plan_steps),
                 evidence=tuple(evidence_list),
+                executed_mutation_keys=tuple(sorted(executed_mutations)),
+                recovery_events=tuple(recovery_events[-25:]),
+                budget=_budget(step),
                 replan_count=replan_count,
                 updated_at=utc_now_iso(),
             )

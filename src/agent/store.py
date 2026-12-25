@@ -40,7 +40,11 @@ CREATE TABLE IF NOT EXISTS tasks (
     provider TEXT NOT NULL DEFAULT '',
     model TEXT NOT NULL DEFAULT '',
     parent_task_id TEXT,
-    metadata_json TEXT NOT NULL DEFAULT '{}'
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    executed_keys_json TEXT NOT NULL DEFAULT '[]',
+    recovery_json TEXT NOT NULL DEFAULT '[]',
+    budget_json TEXT NOT NULL DEFAULT '{}',
+    checkpoint_note TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_updated_at ON tasks(updated_at DESC);
@@ -60,6 +64,16 @@ class TaskStore:
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.executescript(_SCHEMA)
+            cols = {str(r["name"]) for r in self._conn.execute("PRAGMA table_info(tasks)").fetchall()}
+            migrations = [
+                ("executed_keys_json", "ALTER TABLE tasks ADD COLUMN executed_keys_json TEXT NOT NULL DEFAULT '[]'"),
+                ("recovery_json", "ALTER TABLE tasks ADD COLUMN recovery_json TEXT NOT NULL DEFAULT '[]'"),
+                ("budget_json", "ALTER TABLE tasks ADD COLUMN budget_json TEXT NOT NULL DEFAULT '{}'"),
+                ("checkpoint_note", "ALTER TABLE tasks ADD COLUMN checkpoint_note TEXT NOT NULL DEFAULT ''"),
+            ]
+            for col, ddl in migrations:
+                if col not in cols:
+                    self._conn.execute(ddl)
             self._conn.commit()
 
     def _redact(self, text: str | None) -> str | None:
@@ -75,6 +89,10 @@ class TaskStore:
         plan_json = json.dumps([p.to_dict() for p in task.plan], ensure_ascii=False)
         ev_json = json.dumps([e.to_dict() for e in task.evidence], ensure_ascii=False)
         meta_json = json.dumps(task.metadata or {}, ensure_ascii=False)
+        keys_json = json.dumps(list(task.executed_mutation_keys), ensure_ascii=False)
+        rec_json = json.dumps(list(task.recovery_events), ensure_ascii=False)
+        bud_json = json.dumps(task.budget or {}, ensure_ascii=False)
+        clean_note = (self._redact(task.checkpoint_note) or "")[:400]
         with self._lock:
             self._conn.execute(
                 """
@@ -83,8 +101,9 @@ class TaskStore:
                     plan_json, evidence_json, verification_state,
                     result_summary, error, created_at, updated_at,
                     started_at, finished_at, steps_used, replan_count,
-                    provider, model, parent_task_id, metadata_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    provider, model, parent_task_id, metadata_json,
+                    executed_keys_json, recovery_json, budget_json, checkpoint_note
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(task_id) DO UPDATE SET
                     status=excluded.status,
                     progress=excluded.progress,
@@ -101,7 +120,11 @@ class TaskStore:
                     replan_count=excluded.replan_count,
                     provider=excluded.provider,
                     model=excluded.model,
-                    metadata_json=excluded.metadata_json
+                    metadata_json=excluded.metadata_json,
+                    executed_keys_json=excluded.executed_keys_json,
+                    recovery_json=excluded.recovery_json,
+                    budget_json=excluded.budget_json,
+                    checkpoint_note=excluded.checkpoint_note
                 """,
                 (
                     task.task_id,
@@ -124,6 +147,10 @@ class TaskStore:
                     task.model,
                     task.parent_task_id,
                     meta_json,
+                    keys_json,
+                    rec_json,
+                    bud_json,
+                    clean_note,
                 ),
             )
             self._conn.commit()
@@ -152,6 +179,22 @@ class TaskStore:
             metadata: dict[str, Any] = meta_raw if isinstance(meta_raw, dict) else {}
         except json.JSONDecodeError:
             metadata = {}
+        keys_present = set(row.keys())
+        try:
+            ex_keys = tuple(str(x) for x in json.loads(row["executed_keys_json"] or "[]")) if "executed_keys_json" in keys_present else ()
+        except json.JSONDecodeError:
+            ex_keys = ()
+        try:
+            rec_evs = tuple(str(x) for x in json.loads(row["recovery_json"] or "[]")) if "recovery_json" in keys_present else ()
+        except json.JSONDecodeError:
+            rec_evs = ()
+        try:
+            bud = json.loads(row["budget_json"] or "{}") if "budget_json" in keys_present else {}
+            if not isinstance(bud, dict):
+                bud = {}
+        except json.JSONDecodeError:
+            bud = {}
+        cp_note = str(row["checkpoint_note"] or "") if "checkpoint_note" in keys_present else ""
 
         return AgentTask(
             task_id=row["task_id"],
@@ -174,6 +217,10 @@ class TaskStore:
             model=row["model"],
             parent_task_id=row["parent_task_id"],
             metadata=metadata,
+            executed_mutation_keys=ex_keys,
+            recovery_events=rec_evs,
+            budget=bud,
+            checkpoint_note=cp_note,
         )
 
     def get(self, task_id: str) -> AgentTask | None:
@@ -205,24 +252,44 @@ class TaskStore:
         return [self._row_to_task(r) for r in rows]
 
     def mark_interrupted_tasks(self) -> int:
-        """Mark tasks left non-terminal from a previous crashed process as failed."""
+        """Distinguish safe RESUMABLE tasks from INTERRUPTED tasks with uncertain mutations."""
         now = utc_now_iso()
+        count = 0
         with self._lock:
-            cur = self._conn.execute(
+            rows = self._conn.execute(
                 """
-                UPDATE tasks
-                SET status = ?, error = ?, updated_at = ?, finished_at = ?
+                SELECT task_id, executed_keys_json, recovery_json
+                FROM tasks
                 WHERE status IN ('queued', 'running', 'waiting_for_approval')
-                """,
-                (
-                    TaskStatus.FAILED.value,
-                    "Process restarted before task completed.",
-                    now,
-                    now,
-                ),
-            )
+                """
+            ).fetchall()
+            for r in rows:
+                try:
+                    muts = json.loads(r["executed_keys_json"] or "[]")
+                except json.JSONDecodeError:
+                    muts = []
+                try:
+                    recs = json.loads(r["recovery_json"] or "[]")
+                except json.JSONDecodeError:
+                    recs = []
+                if muts:
+                    new_status = TaskStatus.INTERRUPTED.value
+                    note = "Restarted with prior mutation(s); verify state before resuming (will not blindly replay)."
+                else:
+                    new_status = TaskStatus.RESUMABLE.value
+                    note = "Restarted before any mutating action; safe to resume."
+                recs.append(f"restart_recovery:{new_status}")
+                self._conn.execute(
+                    """
+                    UPDATE tasks
+                    SET status = ?, checkpoint_note = ?, recovery_json = ?, updated_at = ?
+                    WHERE task_id = ?
+                    """,
+                    (new_status, note, json.dumps(recs[-20:], ensure_ascii=False), now, r["task_id"]),
+                )
+                count += 1
             self._conn.commit()
-            return cur.rowcount
+        return count
 
     def close(self) -> None:
         with self._lock:

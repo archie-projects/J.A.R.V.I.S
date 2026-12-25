@@ -85,6 +85,20 @@ def register_task_tools(registry: ToolRegistry, runner: AsyncTaskRunner) -> None
             )
         return ToolExecutionResult(ok=True, tool="task_continue", data=task.brief())
 
+    def _pause(args: dict[str, Any]) -> ToolExecutionResult:
+        tid = args.get("task_id")
+        task = runner.pause_task(str(tid) if tid else None)
+        if task is None:
+            return ToolExecutionResult(ok=False, tool="task_pause", error="No active task to pause.")
+        return ToolExecutionResult(ok=True, tool="task_pause", data=task.brief())
+
+    def _retry(args: dict[str, Any]) -> ToolExecutionResult:
+        tid = args.get("task_id")
+        task = runner.retry_task(str(tid) if tid else None)
+        if task is None:
+            return ToolExecutionResult(ok=False, tool="task_retry", error="No task found to retry.")
+        return ToolExecutionResult(ok=True, tool="task_retry", data=task.brief())
+
     registry.register(
         ToolSpec(
             name="task_start",
@@ -163,5 +177,25 @@ def register_task_tools(registry: ToolRegistry, runner: AsyncTaskRunner) -> None
             category="action",
         ),
         _continue,
+        is_action=True,
+    )
+    registry.register(
+        ToolSpec(
+            name="task_pause",
+            description="Pause a running background task cleanly at the next step boundary.",
+            parameters={"type": "object", "properties": {"task_id": {"type": "string"}}},
+            category="action",
+        ),
+        _pause,
+        is_action=True,
+    )
+    registry.register(
+        ToolSpec(
+            name="task_retry",
+            description="Retry a failed/blocked/interrupted task safely without blindly replaying executed mutations.",
+            parameters={"type": "object", "properties": {"task_id": {"type": "string"}}},
+            category="action",
+        ),
+        _retry,
         is_action=True,
     )

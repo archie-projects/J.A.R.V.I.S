@@ -35,6 +35,8 @@ Item {
     property var memories: []
     property var auditEvents: []
     property var tasks: []
+    property var selectedTaskDetail: null
+    property var providerHealth: ({})
     property var schedules: []
     property var skills: []
     property var specialists: []
@@ -110,6 +112,18 @@ Item {
         send("task_cancel", taskId ? { task_id: taskId } : {});
     }
 
+    function pauseTask(taskId) {
+        send("task_pause", taskId ? { task_id: taskId } : {});
+    }
+
+    function retryTask(taskId) {
+        send("task_retry", taskId ? { task_id: taskId } : {});
+    }
+
+    function inspectTask(taskId) {
+        send("task_status", taskId ? { task_id: taskId } : {});
+    }
+
     function refreshSchedules() {
         send("schedule_list", {});
     }
@@ -157,6 +171,7 @@ Item {
             root.memories = msg.memories || [];
             root.auditEvents = msg.audit || [];
             root.tasks = msg.tasks || [];
+            root.providerHealth = msg.provider_health || ({});
             root.schedules = msg.schedules || [];
             root.skills = msg.skills || [];
             root.specialists = msg.specialists || [];
@@ -237,6 +252,9 @@ Item {
         case "task_started":
         case "task_cancelled":
             root.refreshTasks();
+            break;
+        case "task_detail":
+            if (msg.task) root.selectedTaskDetail = msg.task;
             break;
         case "schedules_updated":
         case "schedule_cancelled":
