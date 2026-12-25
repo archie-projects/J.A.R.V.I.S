@@ -149,6 +149,15 @@ Backed by **Hypruse `0.17.0`** isolated in `~/Documents/J.A.R.V.I.S/tools/hyprus
 | **Milestone D** | Isolated Playwright MCP (`tools/node/`, `tools/browser/`, `bin/playwright-mcp`) + general SSRF-safe web research (`src/web/`) + HUD `TasksPanel.qml` | **Complete** |
 | **Milestone E** | Filesystem intelligence (`src/files/`), document intelligence (`src/documents/` + isolated `tools/docs/` with `pypdf`/`python-docx`/`openpyxl`), system awareness (`src/system/`), and risk-classified execution (`src/exec/`) | **Complete** |
 | **Milestone F** | Dynamic declarative `SKILL.md` skills (`src/skills/`, `skills/`), memory provenance/verification/correction (`src/memory/`), scoped specialist delegation (`src/specialists/`), persistent DST-safe SQLite `TaskScheduler` (`src/scheduler/`), HUD schedules/skills/specialists visibility | **Complete** |
+| **Milestone G** | Proactive monitoring (`src/monitors/`), filesystem/Git/web/GitHub-release/system/task adapters, deduped event engine, quiet-hours/cooldown notification router (CLI/HUD/Voice), HUD `MonitorsPanel.qml` | **Complete** |
+
+### 2.12 Milestone G Proactive Monitoring & Event-Driven Automation (`src/monitors/`)
+
+- **Library Choice:** Zero new dependencies. Neither `watchdog` nor `inotify_simple` is installed in system Python `3.14`; `FilesystemMonitorAdapter` uses lightweight `os.walk` `(size, mtime_ns)` snapshots with directory pruning (skipping `.git`, `.venv`, `node_modules`, `cache`, `tools`, and `FilesystemPolicy`-protected sensitive files) and never reads file contents. `watchdog` can plug behind the `MonitorAdapter` protocol later if sub-second inotify delivery is needed.
+- **Reuse Over Duplication:** `WebMonitorAdapter` reuses `src/web/security.py` (SSRF-safe URLs/redirects), `src/web/extractor.py`, conditional HTTP (`If-None-Match`/`If-Modified-Since` → `304 Not Modified`), GitHub Releases official API, and `wrap_untrusted_output`. `SystemHealthAdapter` reuses `src/system/inspector.py`. `TaskHealthAdapter` reads directly from `TaskStore`, `TaskScheduler`, and `SpecialistDelegator`.
+- **Safe Automation Boundary:** Default `permission_scope` is `read_only`. `MonitorEngine.execute_monitor_action()` refuses any mutating tool for `read_only` monitors and logs `blocked` in `AuditStore`; `standard`-scope actions still pass strictly through central `ToolDispatcher` + `PermissionPolicy` + approval gates.
+- **Resource & Failure Discipline:** Single background polling thread with bounded `ThreadPoolExecutor(max_workers=4)`, per-monitor timeouts, bounded retries, exponential backoff (or HTTP `Retry-After`), overlap prevention (`_in_flight`), `UNIQUE(dedupe_key)` event persistence, and quiet-hours/cooldown/grouping notification routing that never interrupts active voice conversations for non-critical alerts.
+- **Limitations:** Polling-based filesystem detection (not instant inotify) capped at `5000` default files per directory (configurable up to `20000`). External messaging channels (Slack/Telegram/email) remain optional future `NotificationChannel` plugins.
 
 ### 2.11 Milestone F Extensions (Skills, Memory Provenance, Specialists, Scheduler)
 

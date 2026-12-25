@@ -61,6 +61,13 @@ project-src|src/specialists/models.py|SpecialistProfile and DelegationResult mod
 project-src|src/specialists/delegator.py|SpecialistDelegator reusing AgentLoop with narrowed ToolRegistry and AuditStore
 project-src|src/scheduler/__init__.py|Milestone F persistent TaskScheduler exports
 project-src|src/scheduler/scheduler.py|SQLite TaskScheduler (once, interval, DST-safe 5-field cron, UNIQUE run_key)
+project-src|src/monitors/__init__.py|Milestone G proactive monitoring subsystem exports
+project-src|src/monitors/models.py|MonitorDefinition, MonitorEvent, NotificationRecord, AdapterResult models
+project-src|src/monitors/store.py|SQLite MonitorStore (monitors, runs, UNIQUE-deduped events, notifications, prefs)
+project-src|src/monitors/adapters.py|Filesystem/Git, Web/GitHub Release (ETag/304), System Health, and Task Health adapters
+project-src|src/monitors/notifications.py|NotificationRouter (CLI, HUD, Voice channels, quiet hours, cooldown, grouping)
+project-src|src/monitors/engine.py|MonitorEngine (timeouts, retries, backoff, overlap guard, read-only action gate)
+project-src|src/monitors/tools.py|Generic monitor_* and notification_* tools for AgentLoop
 project-src|src/audit/__init__.py|SQLite audit subsystem exports
 project-src|src/audit/models.py|AuditStatus and AuditEntry models
 project-src|src/audit/redactor.py|Secret detection, Luhn/OTP/env redaction, payload sanitizer
@@ -109,6 +116,7 @@ project-src|src/exec/__init__.py|Structured command and Python execution exports
 project-src|src/exec/policy.py|Risk classifier (read_only, mutating, high_risk, deny; detects operators/paths/priv-esc)
 project-src|src/exec/runner.py|Bounded process-group command and Python runner (not a container sandbox)
 project-ui|ui/quickshell/TasksPanel.qml|Compact HUD panel showing live background tasks, progress, approvals, cancel
+project-ui|ui/quickshell/MonitorsPanel.qml|Compact HUD panel for proactive monitors, recent events, severity, pause/resume/run
 project-src|src/interfaces/__init__.py|Interface exports
 project-src|src/interfaces/cli.py|Interactive terminal chat CLI
 project-src|src/interfaces/voice_cli.py|Terminal voice mode CLI (push-to-talk, device discovery)
@@ -160,6 +168,7 @@ project-src|tests/test_agent_c.py|Tests for Milestone C general agent loop, repl
 project-src|tests/test_web_research.py|Tests for Milestone D SSRF defenses, HTML extraction, DDG parsing, and web tools
 project-src|tests/test_milestone_e.py|Tests for Milestone E filesystem, documents, system info, command policy, and AgentLoop E2E
 project-src|tests/test_milestone_f.py|Tests for Milestone F dynamic skills, memory provenance, specialists, scheduler, and HUD IPC
+project-src|tests/test_milestone_g.py|Tests for Milestone G monitors, adapters, events, notifications, security, and AgentLoop E2E
 
 # Pre-existing workspace directories (not created in Phase A, preserved)
 preexisting-dir|bin|Pre-existing workspace directory

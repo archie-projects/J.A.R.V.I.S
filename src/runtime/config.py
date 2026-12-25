@@ -27,6 +27,7 @@ DEFAULT_AUDIT_DB_PATH = PROJECT_ROOT / "config" / "audit.db"
 DEFAULT_MCP_CONFIG_PATH = PROJECT_ROOT / "config" / "mcp.json"
 DEFAULT_TASKS_DB_PATH = PROJECT_ROOT / "config" / "tasks.db"
 DEFAULT_SCHEDULES_DB_PATH = PROJECT_ROOT / "config" / "schedules.db"
+DEFAULT_MONITORS_DB_PATH = PROJECT_ROOT / "config" / "monitors.db"
 
 
 def _parse_bool(value: str | None, default: bool = False) -> bool:
@@ -114,6 +115,9 @@ class RuntimeConfig:
     schedules_db_path: Path = DEFAULT_SCHEDULES_DB_PATH
     timezone: str = "UTC"
     skills_dir: str = ""
+    monitors_enabled: bool = True
+    monitors_db_path: Path = DEFAULT_MONITORS_DB_PATH
+    monitor_poll_seconds: float = 5.0
 
     @classmethod
     def from_env(
@@ -166,6 +170,7 @@ class RuntimeConfig:
         mcp_cfg_raw = merged.get("JARVIS_MCP_CONFIG_PATH", "").strip()
         tasks_db_raw = merged.get("JARVIS_TASKS_DB_PATH", "").strip()
         schedules_db_raw = merged.get("JARVIS_SCHEDULES_DB_PATH", "").strip()
+        monitors_db_raw = merged.get("JARVIS_MONITORS_DB_PATH", "").strip()
 
         return cls(
             provider=provider,
@@ -205,6 +210,9 @@ class RuntimeConfig:
             schedules_db_path=Path(schedules_db_raw) if schedules_db_raw else DEFAULT_SCHEDULES_DB_PATH,
             timezone=(merged.get("JARVIS_TIMEZONE") or "UTC").strip(),
             skills_dir=merged.get("JARVIS_SKILLS_DIR", "").strip(),
+            monitors_enabled=_parse_bool(merged.get("JARVIS_MONITORS_ENABLED"), default=True),
+            monitors_db_path=Path(monitors_db_raw) if monitors_db_raw else DEFAULT_MONITORS_DB_PATH,
+            monitor_poll_seconds=_parse_float(merged.get("JARVIS_MONITOR_POLL_SECONDS"), 5.0, minimum=0.5),
         )
 
     def safe_dict(self) -> dict[str, Any]:
@@ -245,6 +253,9 @@ class RuntimeConfig:
             "schedules_db_path": str(self.schedules_db_path),
             "timezone": self.timezone,
             "skills_dir": self.skills_dir or "<default>",
+            "monitors_enabled": self.monitors_enabled,
+            "monitors_db_path": str(self.monitors_db_path),
+            "monitor_poll_seconds": self.monitor_poll_seconds,
         }
 
 

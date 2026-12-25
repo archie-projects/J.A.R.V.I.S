@@ -36,6 +36,13 @@ CLIENT_MESSAGE_TYPES = frozenset({
     "schedule_cancel",
     "skill_list",
     "specialist_list",
+    "monitor_list",
+    "monitor_inspect",
+    "monitor_pause",
+    "monitor_resume",
+    "monitor_run_now",
+    "monitor_events",
+    "notification_list",
 })
 
 
@@ -119,3 +126,7 @@ def _validate_fields(msg_type: str, obj: dict[str, Any]) -> None:
         sid = obj.get("schedule_id")
         if not isinstance(sid, str) or not sid.strip():
             raise ProtocolError("schedule_cancel requires non-empty string 'schedule_id'.")
+    elif msg_type in ("monitor_inspect", "monitor_pause", "monitor_resume", "monitor_run_now"):
+        mid = obj.get("monitor_id")
+        if not isinstance(mid, str) or not mid.strip():
+            raise ProtocolError(f"{msg_type} requires non-empty string 'monitor_id'.")

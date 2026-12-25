@@ -14,7 +14,7 @@ ShellRoot {
     property int orbSize: 92
     property int orbRightMargin: 32
     property int orbBottomMargin: 32
-    property string rightTab: "memory"
+    property string rightTab: Quickshell.env("JARVIS_HUD_RIGHT_TAB") || "memory"
     property real wavePhase: 0.0
 
     JarvisClient {
@@ -753,7 +753,7 @@ ShellRoot {
                                         color: root.rightTab === "tasks" ? Theme.ok : Theme.textSecondary
                                         font.family: Theme.fontMono
                                         font.pixelSize: 10
-                                        font.bold: root.rightTab === "tasks"
+                                        font.bold: true
                                     }
                                     MouseArea {
                                         anchors.fill: parent
@@ -761,6 +761,29 @@ ShellRoot {
                                         onClicked: {
                                             root.rightTab = "tasks";
                                             client.refreshTasks();
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    height: 32
+                                    radius: 10
+                                    color: root.rightTab === "monitors" ? "#3326E6FF" : "#14FFFFFF"
+                                    border.color: root.rightTab === "monitors" ? Theme.cyan : Theme.borderSubtle
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "MON (" + client.monitors.length + ")"
+                                        color: root.rightTab === "monitors" ? Theme.iceBlue : Theme.textSecondary
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            root.rightTab = "monitors";
+                                            client.refreshMonitors();
                                         }
                                     }
                                 }
@@ -782,6 +805,13 @@ ShellRoot {
 
                             TasksPanel {
                                 visible: root.rightTab === "tasks"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                client: client
+                            }
+
+                            MonitorsPanel {
+                                visible: root.rightTab === "monitors"
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 client: client

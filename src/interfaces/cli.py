@@ -16,6 +16,14 @@ from src.brain import ConversationContext, ModelProvider, list_provider_presets,
 from src.desktop import HypruseClient, PermissionPolicy
 from src.mcp import McpClientHub, McpConfigError
 from src.memory import MemorySecurityError, MemoryStore
+from src.monitors import (
+    CliNotificationChannel,
+    MonitorEngine,
+    MonitorStore,
+    NotificationRouter,
+    default_adapters,
+    register_monitor_tools,
+)
 from src.scheduler import TaskScheduler, register_scheduler_tools
 from src.skills import DEFAULT_SKILL_DIRS, SkillRegistry, register_skill_tools
 from src.specialists import SpecialistDelegator, register_specialist_tools
@@ -234,6 +242,24 @@ def build_orchestrator(
             logging.getLogger(__name__).warning("Scheduler DB unavailable: %s", exc)
             scheduler = None
 
+    monitor_engine: MonitorEngine | None = None
+    if config.monitors_enabled:
+        try:
+            mon_store = MonitorStore(config.monitors_db_path, secrets=secrets)
+            notifier = NotificationRouter(mon_store, [CliNotificationChannel(output_fn=output_fn)])
+            monitor_engine = MonitorEngine(
+                mon_store,
+                adapters=default_adapters(task_store=task_store, scheduler=scheduler, delegator=delegator),
+                notifier=notifier,
+                audit_store=audit_store,
+                dispatcher=dispatcher,
+                poll_interval_seconds=config.monitor_poll_seconds,
+            )
+            register_monitor_tools(registry, monitor_engine)
+        except (sqlite3.Error, OSError) as exc:
+            logging.getLogger(__name__).warning("Monitor DB unavailable: %s", exc)
+            monitor_engine = None
+
     orchestrator = JarvisOrchestrator(
         active_provider,
         registry,
@@ -252,6 +278,7 @@ def build_orchestrator(
     orchestrator.skill_registry = skill_registry  # type: ignore[attr-defined]
     orchestrator.delegator = delegator  # type: ignore[attr-defined]
     orchestrator.scheduler = scheduler  # type: ignore[attr-defined]
+    orchestrator.monitor_engine = monitor_engine  # type: ignore[attr-defined]
     return orchestrator
 
 
@@ -262,6 +289,7 @@ def _help_text() -> str:
         "  /tools      List registered observe and action tools\n"
         "  /skills     List discovered declarative SKILL.md playbooks\n"
         "  /schedules  List persistent scheduled/recurring tasks\n"
+        "  /monitors   List proactive monitors and recent events\n"
         "  /tasks      List background tasks and status\n"
         "  /cancel     Cancel active background task (or /cancel <id>)\n"
         "  /config     Show active configuration (secrets redacted)\n"
@@ -328,6 +356,13 @@ def run_repl(
                 output_fn("Scheduler unavailable.")
             else:
                 output_fn(json.dumps([s.to_dict() for s in sch.list_schedules()], indent=2))
+            continue
+        if cmd == "/monitors":
+            me = getattr(orchestrator, "monitor_engine", None)
+            if me is None:
+                output_fn("Monitor engine unavailable.")
+            else:
+                output_fn(json.dumps({"monitors": [m.to_dict() for m in me.list_monitors()], "events": [e.to_dict() for e in me.store.list_events(limit=10)]}, indent=2))
             continue
         if cmd == "/tasks":
             runner = getattr(orchestrator, "task_runner", None)
@@ -570,6 +605,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     task_runner = getattr(orchestrator, "task_runner", None)
     task_store = getattr(orchestrator, "task_store", None)
     scheduler = getattr(orchestrator, "scheduler", None)
+    monitor_engine = getattr(orchestrator, "monitor_engine", None)
     try:
         if args.once is not None:
             result = orchestrator.handle_user_message(args.once)
@@ -578,6 +614,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         return run_repl(orchestrator, config)
     finally:
+        if monitor_engine is not None:
+            monitor_engine.stop()
         if scheduler is not None:
             scheduler.stop()
         if mcp_hub is not None:

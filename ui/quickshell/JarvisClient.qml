@@ -38,6 +38,10 @@ Item {
     property var schedules: []
     property var skills: []
     property var specialists: []
+    property var monitors: []
+    property var monitorEvents: []
+    property var notifications: []
+    property var lastNotification: null
 
     property int reconnectDelayMs: 1000
     property int _reqSeq: 0
@@ -112,6 +116,25 @@ Item {
         send("schedule_cancel", { schedule_id: scheduleId });
     }
 
+    function refreshMonitors() {
+        send("monitor_list", {});
+    }
+
+    function pauseMonitor(monitorId) {
+        if (!monitorId) return;
+        send("monitor_pause", { monitor_id: monitorId });
+    }
+
+    function resumeMonitor(monitorId) {
+        if (!monitorId) return;
+        send("monitor_resume", { monitor_id: monitorId });
+    }
+
+    function runMonitorNow(monitorId) {
+        if (!monitorId) return;
+        send("monitor_run_now", { monitor_id: monitorId });
+    }
+
     function _handleMessage(line) {
         let msg;
         try {
@@ -134,6 +157,9 @@ Item {
             root.schedules = msg.schedules || [];
             root.skills = msg.skills || [];
             root.specialists = msg.specialists || [];
+            root.monitors = msg.monitors || [];
+            root.monitorEvents = msg.monitor_events || [];
+            root.notifications = msg.notifications || [];
             if (msg.voice) {
                 root.voiceState = msg.voice.voice_state || "idle";
                 root.voiceDetail = msg.voice.detail || "";
@@ -210,6 +236,22 @@ Item {
         case "specialist_list":
         case "specialist_updated":
             if (msg.specialists) root.specialists = msg.specialists;
+            break;
+        case "monitors_updated":
+            if (msg.monitors) root.monitors = msg.monitors;
+            if (msg.events) root.monitorEvents = msg.events;
+            break;
+        case "notifications_updated":
+            if (msg.notifications) root.notifications = msg.notifications;
+            break;
+        case "notification":
+            if (msg.notification) {
+                root.lastNotification = msg.notification;
+                const nextN = root.notifications.slice();
+                nextN.unshift(msg.notification);
+                if (nextN.length > 30) nextN.pop();
+                root.notifications = nextN;
+            }
             break;
         case "hud_visibility":
             root.hudVisibilityRequested(!!msg.visible);

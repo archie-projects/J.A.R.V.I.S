@@ -18,6 +18,16 @@ from src.brain import ConversationContext
 from src.desktop import HypruseClient, PermissionPolicy
 from src.mcp import McpClientHub, McpConfigError
 from src.memory import MemoryStore
+from src.monitors import (
+    CliNotificationChannel,
+    HudNotificationChannel,
+    MonitorEngine,
+    MonitorStore,
+    NotificationRouter,
+    VoiceNotificationChannel,
+    default_adapters,
+    register_monitor_tools,
+)
 from src.scheduler import TaskScheduler, register_scheduler_tools
 from src.skills import DEFAULT_SKILL_DIRS, SkillRegistry, register_skill_tools
 from src.specialists import SpecialistDelegator, register_specialist_tools
@@ -368,6 +378,35 @@ def main(argv: Sequence[str] | None = None) -> int:
             logger.warning("Scheduler unavailable (continuing without scheduled jobs): %s", exc)
             scheduler = None
 
+    monitor_engine: MonitorEngine | None = None
+    if runtime_cfg.monitors_enabled:
+        try:
+            mon_store = MonitorStore(runtime_cfg.monitors_db_path, secrets=secrets)
+            hud_ch = HudNotificationChannel(emit_fn=bridge.on_notification)
+            voice_ch = VoiceNotificationChannel(
+                speak_fn=None,
+                is_busy_fn=lambda: bridge._assistant_state in ("listening", "transcribing", "thinking", "speaking"),
+            )
+            notifier = NotificationRouter(
+                mon_store,
+                [hud_ch, CliNotificationChannel(), voice_ch],
+                is_conversation_active_fn=lambda: bridge._assistant_state in ("listening", "transcribing", "thinking", "speaking"),
+            )
+            monitor_engine = MonitorEngine(
+                mon_store,
+                adapters=default_adapters(task_store=task_store, scheduler=scheduler, delegator=delegator),
+                notifier=notifier,
+                audit_store=audit_store,
+                dispatcher=dispatcher,
+                poll_interval_seconds=runtime_cfg.monitor_poll_seconds,
+                on_update=bridge.on_monitor_update,
+            )
+            register_monitor_tools(registry, monitor_engine)
+            bridge.set_monitor_engine(monitor_engine)
+        except Exception as exc:
+            logger.warning("Monitor engine unavailable (continuing without monitors): %s", exc)
+            monitor_engine = None
+
     mcp_hub: McpClientHub | None = None
     if not args.no_mcp and runtime_cfg.mcp_enabled and runtime_cfg.mcp_config_path.is_file():
         try:
@@ -392,6 +431,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if cleaned_up:
             return
         cleaned_up = True
+        if monitor_engine is not None:
+            try:
+                monitor_engine.stop()
+            except Exception as exc:
+                logger.warning("Monitor engine shutdown warning: %s", exc)
         if scheduler is not None:
             try:
                 scheduler.stop()
@@ -462,6 +506,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if scheduler is not None:
             scheduler.start()
+        if monitor_engine is not None:
+            monitor_engine.start()
 
         bound_path = server.start()
         print(

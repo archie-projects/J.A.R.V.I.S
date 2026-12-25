@@ -5,3 +5,4 @@ ApprovalCard 1.0 ApprovalCard.qml
 MemoryPanel 1.0 MemoryPanel.qml
 AuditPanel 1.0 AuditPanel.qml
 TasksPanel 1.0 TasksPanel.qml
+MonitorsPanel 1.0 MonitorsPanel.qml

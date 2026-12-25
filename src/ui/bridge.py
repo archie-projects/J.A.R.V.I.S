@@ -222,6 +222,7 @@ class HudBridgeService:
         skill_registry: Any = None,
         delegator: Any = None,
         scheduler: Any = None,
+        monitor_engine: Any = None,
         memory_store: MemoryStore | None = None,
         audit_store: AuditStore | None = None,
         approval_timeout_seconds: float = 120.0,
@@ -237,6 +238,7 @@ class HudBridgeService:
         self.skill_registry = skill_registry
         self.delegator = delegator
         self.scheduler = scheduler
+        self.monitor_engine = monitor_engine
         self.memory_store = memory_store or orchestrator.memory_store
         self.audit_store = audit_store or orchestrator.dispatcher.audit_store
         self.approval_timeout_seconds = max(1.0, float(approval_timeout_seconds))
@@ -272,6 +274,51 @@ class HudBridgeService:
 
     def set_scheduler(self, scheduler: Any) -> None:
         self.scheduler = scheduler
+
+    def set_monitor_engine(self, engine: Any) -> None:
+        self.monitor_engine = engine
+        if engine is not None and hasattr(engine, "set_update_callback"):
+            engine.set_update_callback(self.on_monitor_update)
+
+    def on_monitor_update(self, payload: dict[str, Any]) -> None:
+        self._emit(
+            "monitors_updated",
+            {
+                "monitors": payload.get("monitors", self._safe_list_monitors()),
+                "events": payload.get("events", self._safe_list_monitor_events()),
+                "kind": payload.get("kind", "updated"),
+            },
+        )
+
+    def on_notification(self, notif: dict[str, Any]) -> None:
+        self._emit("notification", {"notification": notif})
+        sev = str(notif.get("severity") or "info")
+        kind = "error" if sev == "critical" else ("warn" if sev == "warning" else "info")
+        self._add_activity(f"[{sev.upper()}] {str(notif.get('title') or '')[:44]}", kind)
+
+    def _safe_list_monitors(self) -> list[dict[str, Any]]:
+        if self.monitor_engine is None:
+            return []
+        try:
+            return [m.to_dict() for m in self.monitor_engine.list_monitors()]
+        except Exception:
+            return []
+
+    def _safe_list_monitor_events(self, limit: int = 30) -> list[dict[str, Any]]:
+        if self.monitor_engine is None:
+            return []
+        try:
+            return [e.to_dict() for e in self.monitor_engine.store.list_events(limit=limit)]
+        except Exception:
+            return []
+
+    def _safe_list_notifications(self, limit: int = 25) -> list[dict[str, Any]]:
+        if self.monitor_engine is None:
+            return []
+        try:
+            return [n.to_dict() for n in self.monitor_engine.store.list_notifications(limit=limit)]
+        except Exception:
+            return []
 
     def on_schedules_update(self, schedules: list[dict[str, Any]]) -> None:
         self._emit("schedules_updated", {"schedules": schedules})
@@ -609,6 +656,9 @@ class HudBridgeService:
             "schedules": self._safe_list_schedules(),
             "skills": self._safe_list_skills(),
             "specialists": self._safe_list_specialists(),
+            "monitors": self._safe_list_monitors(),
+            "monitor_events": self._safe_list_monitor_events(limit=30),
+            "notifications": self._safe_list_notifications(limit=25),
         }
 
     def _safe_list_memories(
@@ -857,6 +907,62 @@ class HudBridgeService:
                 "type": "specialist_list",
                 "specialists": self._safe_list_specialists(),
                 "recent": recent,
+            }
+
+        if mtype == "monitor_list":
+            return {
+                "type": "monitors_updated",
+                "monitors": self._safe_list_monitors(),
+                "events": self._safe_list_monitor_events(limit=30),
+            }
+
+        if mtype == "monitor_inspect":
+            if self.monitor_engine is None:
+                return {"type": "error", "error": "Monitor engine is not initialized."}
+            detail = self.monitor_engine.inspect_monitor(str(msg["monitor_id"]))
+            if detail is None:
+                return {"type": "error", "error": "Monitor not found."}
+            return {"type": "monitor_detail", "monitor": detail}
+
+        if mtype in ("monitor_pause", "monitor_resume"):
+            if self.monitor_engine is None:
+                return {"type": "error", "error": "Monitor engine is not initialized."}
+            mid = str(msg["monitor_id"])
+            rec = (
+                self.monitor_engine.pause_monitor(mid)
+                if mtype == "monitor_pause"
+                else self.monitor_engine.resume_monitor(mid)
+            )
+            if rec is None:
+                return {"type": "error", "error": "Monitor not found."}
+            return {
+                "type": "monitors_updated",
+                "monitors": self._safe_list_monitors(),
+                "events": self._safe_list_monitor_events(limit=30),
+            }
+
+        if mtype == "monitor_run_now":
+            if self.monitor_engine is None:
+                return {"type": "error", "error": "Monitor engine is not initialized."}
+            res = self.monitor_engine.run_now(str(msg["monitor_id"]))
+            return {
+                "type": "monitors_updated",
+                "result": res,
+                "monitors": self._safe_list_monitors(),
+                "events": self._safe_list_monitor_events(limit=30),
+            }
+
+        if mtype == "monitor_events":
+            return {
+                "type": "monitors_updated",
+                "monitors": self._safe_list_monitors(),
+                "events": self._safe_list_monitor_events(limit=int(msg.get("limit", 30))),
+            }
+
+        if mtype == "notification_list":
+            return {
+                "type": "notifications_updated",
+                "notifications": self._safe_list_notifications(limit=int(msg.get("limit", 25))),
             }
 
         return {"type": "error", "error": f"Unhandled message type '{mtype}'."}
