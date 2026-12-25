@@ -2,6 +2,13 @@
 
 from .anthropic_provider import AnthropicProvider
 from .context import ConversationContext
+from .conversation import (
+    ConversationTracker,
+    ReferenceResolution,
+    TurnRecord,
+    classify_turn,
+    extract_entities,
+)
 from .http_utils import RetryConfig, redact_secrets
 from .local_provider import LocalHttpProvider
 from .mock_provider import MockProvider
@@ -21,6 +28,7 @@ from .router import ProviderRouter
 __all__ = [
     "AnthropicProvider",
     "ConversationContext",
+    "ConversationTracker",
     "LocalHttpProvider",
     "Message",
     "MockProvider",
@@ -32,10 +40,14 @@ __all__ = [
     "ProviderError",
     "ProviderPreset",
     "ProviderRouter",
+    "ReferenceResolution",
     "RetryConfig",
     "Role",
     "ToolCall",
     "ToolSpec",
+    "TurnRecord",
+    "classify_turn",
+    "extract_entities",
     "get_provider_preset",
     "list_provider_presets",
     "redact_secrets",

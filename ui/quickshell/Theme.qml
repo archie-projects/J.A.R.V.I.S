@@ -47,6 +47,8 @@ QtObject {
             return blue
         case "speaking":
             return cyan
+        case "interrupted":
+            return warn
         case "error":
             return danger
         default:
@@ -64,6 +66,8 @@ QtObject {
             return magenta
         case "speaking":
             return violet
+        case "interrupted":
+            return cyan
         case "error":
             return "#FF8A3D"
         default:

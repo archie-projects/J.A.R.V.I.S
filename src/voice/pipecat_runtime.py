@@ -124,7 +124,9 @@ class PipecatVoiceRuntime:
         self._mic_enabled = False
         self._modes: dict[str, str] = {}
         self._last_latency_ms: float | None = None
+        self._last_interrupt_ms: float | None = None
         self._last_wake_ts: float | None = None
+        self._wake_to_listen_ms: float | None = None
 
     @property
     def is_running(self) -> bool:
@@ -206,10 +208,14 @@ class PipecatVoiceRuntime:
         self.gate.open_gate("push_to_talk", bypass_cooldown=True)
 
     def interrupt(self) -> float:
-        """Stop playback immediately and cancel in-flight Pipecat generation."""
+        """Stop playback immediately and cancel in-flight Pipecat generation.
+
+        Leaves unrelated background AsyncTaskRunner tasks untouched.
+        """
         elapsed_ms = 0.0
         if self._transport is not None:
             elapsed_ms = self._transport.output().stop_playback_now()
+        self._last_interrupt_ms = round(elapsed_ms, 2)
         loop = self._loop
         bundle = self._bundle
         if loop is not None and loop.is_running() and bundle is not None:
@@ -218,8 +224,14 @@ class PipecatVoiceRuntime:
             asyncio.run_coroutine_threadsafe(
                 bundle["worker"].queue_frame(InterruptionFrame()), loop
             )
-        self._emit_state("idle", "Interrupted")
+        self._emit_state("interrupted", "Interrupted — ready for new request")
         return elapsed_ms
+
+    def restart_pipeline(self, *, enable_mic: bool = True, timeout: float = 30.0) -> bool:
+        """Gracefully shut down and restart the audio pipeline (e.g. after device change)."""
+        self.shutdown()
+        self._stopping.clear()
+        return self.start(enable_mic=enable_mic, timeout=timeout)
 
     def close_conversation(self) -> None:
         """Return to local wake-word standby without stopping the pipeline."""
@@ -271,6 +283,8 @@ class PipecatVoiceRuntime:
             "conversation_open": self.gate.is_open,
             "modes": dict(self._modes),
             "last_latency_ms": self._last_latency_ms,
+            "last_interrupt_ms": self._last_interrupt_ms,
+            "wake_to_listen_ms": self._wake_to_listen_ms,
             "error": self._start_error,
             "diagnostics": self.diagnostics(),
         }

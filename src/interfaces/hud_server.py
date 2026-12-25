@@ -14,10 +14,16 @@ from typing import Sequence
 
 from src.agent import AgentLoop, AsyncTaskRunner, TaskStore, ToolSelector, register_task_tools
 from src.audit import AuditStore
-from src.brain import ConversationContext
+from src.brain import ConversationContext, ConversationTracker
 from src.desktop import HypruseClient, PermissionPolicy
 from src.mcp import McpClientHub, McpConfigError
 from src.memory import MemoryStore
+from src.vision import (
+    MultimodalPerceiver,
+    OpenAICompatVisionAdapter,
+    VisionConsentPolicy,
+    register_vision_tools,
+)
 from src.monitors import (
     CliNotificationChannel,
     HudNotificationChannel,
@@ -63,6 +69,7 @@ from src.voice import (
     PiperTtsAdapter,
     PushToTalkTrigger,
     VoiceConfig,
+    VoiceCuePlayer,
     VoiceSession,
     WakeWordListener,
 )
@@ -298,11 +305,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     policy = PermissionPolicy(approval_handler=bridge.make_approval_handler())
+    desktop_obs = None
     if not args.no_desktop_tools:
         client = HypruseClient(binary=runtime_cfg.hypruse_bin)
-        obs, act = register_desktop_tools(registry, client=client, policy=policy)
-        register_app_tools(registry, observer=obs, actions=act)
+        desktop_obs, act = register_desktop_tools(registry, client=client, policy=policy)
+        register_app_tools(registry, observer=desktop_obs, actions=act)
     register_environment_tools(registry, permission_policy=policy, secrets=secrets)
+
+    conversation_tracker = ConversationTracker()
+    cloud_vision = (
+        OpenAICompatVisionAdapter(
+            base_url=runtime_cfg.cloud_base_url,
+            model=runtime_cfg.cloud_model,
+            api_key=runtime_cfg.cloud_api_key,
+        )
+        if runtime_cfg.cloud_api_key and runtime_cfg.cloud_base_url
+        else None
+    )
+    perceiver = MultimodalPerceiver(
+        observer=desktop_obs,
+        consent=VisionConsentPolicy(cloud_vision_allowed=runtime_cfg.cloud_vision_consent),
+        cloud_adapter=cloud_vision,
+        conversation_tracker=conversation_tracker,
+    )
+    register_vision_tools(registry, perceiver)
+    bridge.conversation_tracker = conversation_tracker
 
     skill_dirs = list(DEFAULT_SKILL_DIRS)
     if runtime_cfg.skills_dir:
@@ -325,6 +352,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         memory_max_items=runtime_cfg.memory_max_context_items,
         memory_max_chars=runtime_cfg.memory_max_context_chars,
         skill_registry=skill_registry,
+        conversation_tracker=conversation_tracker,
         tool_selector=ToolSelector(registry, max_tools=runtime_cfg.max_tools_per_turn),
         max_steps=max(runtime_cfg.max_tool_steps, 12),
         secrets=secrets,
@@ -379,12 +407,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             scheduler = None
 
     monitor_engine: MonitorEngine | None = None
+    cue_player: VoiceCuePlayer | None = None
     if runtime_cfg.monitors_enabled:
         try:
             mon_store = MonitorStore(runtime_cfg.monitors_db_path, secrets=secrets)
+            cue_player = VoiceCuePlayer(
+                output_device=voice_cfg.output_device,
+                enabled=runtime_cfg.voice_notifications_enabled,
+                is_conversation_active_fn=lambda: bridge._assistant_state in ("listening", "transcribing", "thinking", "speaking"),
+            )
             hud_ch = HudNotificationChannel(emit_fn=bridge.on_notification)
             voice_ch = VoiceNotificationChannel(
-                speak_fn=None,
+                speak_fn=lambda txt: cue_player.play_alert(txt, critical=txt.lower().startswith("critical")),
                 is_busy_fn=lambda: bridge._assistant_state in ("listening", "transcribing", "thinking", "speaking"),
             )
             notifier = NotificationRouter(
@@ -431,6 +465,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if cleaned_up:
             return
         cleaned_up = True
+        if cue_player is not None:
+            try:
+                cue_player.stop_now()
+            except Exception:
+                pass
         if monitor_engine is not None:
             try:
                 monitor_engine.stop()
@@ -506,6 +545,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if scheduler is not None:
             scheduler.start()
+        if cue_player is not None:
+            try:
+                cue_player.stop_now()
+            except Exception:
+                pass
         if monitor_engine is not None:
             monitor_engine.start()
 

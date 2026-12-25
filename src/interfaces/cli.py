@@ -12,10 +12,16 @@ from typing import Callable, Sequence
 
 from src.agent import AgentLoop, AsyncTaskRunner, TaskStore, ToolSelector, register_task_tools
 from src.audit import AuditStore
-from src.brain import ConversationContext, ModelProvider, list_provider_presets, redact_secrets
+from src.brain import ConversationContext, ConversationTracker, ModelProvider, list_provider_presets, redact_secrets
 from src.desktop import HypruseClient, PermissionPolicy
 from src.mcp import McpClientHub, McpConfigError
 from src.memory import MemorySecurityError, MemoryStore
+from src.vision import (
+    MultimodalPerceiver,
+    OpenAICompatVisionAdapter,
+    VisionConsentPolicy,
+    register_vision_tools,
+)
 from src.monitors import (
     CliNotificationChannel,
     MonitorEngine,
@@ -138,10 +144,29 @@ def build_orchestrator(
     )
     policy = PermissionPolicy(approval_handler=approval_handler)
 
+    desktop_obs = None
     if register_desktop:
         client = HypruseClient(binary=config.hypruse_bin)
-        obs, act = register_desktop_tools(registry, client=client, policy=policy)
-        register_app_tools(registry, observer=obs, actions=act)
+        desktop_obs, act = register_desktop_tools(registry, client=client, policy=policy)
+        register_app_tools(registry, observer=desktop_obs, actions=act)
+
+    conversation_tracker = ConversationTracker()
+    cloud_vision = (
+        OpenAICompatVisionAdapter(
+            base_url=config.cloud_base_url,
+            model=config.cloud_model,
+            api_key=config.cloud_api_key,
+        )
+        if config.cloud_api_key and config.cloud_base_url
+        else None
+    )
+    perceiver = MultimodalPerceiver(
+        observer=desktop_obs,
+        consent=VisionConsentPolicy(cloud_vision_allowed=config.cloud_vision_consent),
+        cloud_adapter=cloud_vision,
+        conversation_tracker=conversation_tracker,
+    )
+    register_vision_tools(registry, perceiver)
 
     if memory_store is not None:
         register_memory_tools(
@@ -195,6 +220,7 @@ def build_orchestrator(
         memory_max_items=config.memory_max_context_items,
         memory_max_chars=config.memory_max_context_chars,
         skill_registry=skill_registry,
+        conversation_tracker=conversation_tracker,
         tool_selector=ToolSelector(registry, max_tools=config.max_tools_per_turn),
         max_steps=max(config.max_tool_steps, 12),
         secrets=secrets,
@@ -279,6 +305,8 @@ def build_orchestrator(
     orchestrator.delegator = delegator  # type: ignore[attr-defined]
     orchestrator.scheduler = scheduler  # type: ignore[attr-defined]
     orchestrator.monitor_engine = monitor_engine  # type: ignore[attr-defined]
+    orchestrator.conversation_tracker = conversation_tracker  # type: ignore[attr-defined]
+    orchestrator.perceiver = perceiver  # type: ignore[attr-defined]
     return orchestrator
 
 

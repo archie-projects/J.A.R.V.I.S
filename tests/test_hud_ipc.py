@@ -205,10 +205,10 @@ class TestHudBridgeAndSocket(unittest.TestCase):
             verr = c.recv_until("error")
             self.assertIn("voice", verr["error"].lower())
 
-            # Interrupt
+            # Interrupt (Milestone H emits explicit 'interrupted' state for HUD clarity)
             c.send({"type": "interrupt"})
             st = c.recv_until("state")
-            self.assertEqual(st["assistant_state"], "idle")
+            self.assertEqual(st["assistant_state"], "interrupted")
         finally:
             c.close()
 

@@ -223,6 +223,7 @@ class HudBridgeService:
         delegator: Any = None,
         scheduler: Any = None,
         monitor_engine: Any = None,
+        conversation_tracker: Any = None,
         memory_store: MemoryStore | None = None,
         audit_store: AuditStore | None = None,
         approval_timeout_seconds: float = 120.0,
@@ -239,6 +240,7 @@ class HudBridgeService:
         self.delegator = delegator
         self.scheduler = scheduler
         self.monitor_engine = monitor_engine
+        self.conversation_tracker = conversation_tracker
         self.memory_store = memory_store or orchestrator.memory_store
         self.audit_store = audit_store or orchestrator.dispatcher.audit_store
         self.approval_timeout_seconds = max(1.0, float(approval_timeout_seconds))
@@ -364,6 +366,12 @@ class HudBridgeService:
     def on_task_update(self, task: Any) -> None:
         """Broadcast background agent task progress to connected HUD clients."""
         payload = task.brief() if hasattr(task, "brief") else {}
+        if self.conversation_tracker is not None and payload.get("task_id"):
+            self.conversation_tracker.update_task_state(
+                str(payload["task_id"]),
+                goal=str(payload.get("goal") or ""),
+                status=str(payload.get("status") or ""),
+            )
         self._emit("task_updated", {"task": payload, "tasks": self._safe_list_tasks()})
         if payload.get("status") in ("completed", "failed", "cancelled", "timed_out"):
             self._add_activity(
@@ -459,6 +467,8 @@ class HudBridgeService:
         with self._lock:
             self._last_transcript = text
             self._conversation.append({"role": "user", "text": text, "source": "voice"})
+        if self.conversation_tracker is not None:
+            self.conversation_tracker.record_turn("user", text, source="voice")
         self._emit("transcript", {"text": text, "partial": False})
         self._emit("chat_append", {"role": "user", "text": text, "source": "voice"})
 
@@ -466,6 +476,8 @@ class HudBridgeService:
         """Append streamed assistant reply text to HUD conversation."""
         with self._lock:
             self._conversation.append({"role": "assistant", "text": text, "source": "voice"})
+        if self.conversation_tracker is not None:
+            self.conversation_tracker.record_turn("assistant", text, source="voice")
         self._emit(
             "chat_append",
             {"role": "assistant", "text": text, "source": "voice"},
@@ -659,6 +671,10 @@ class HudBridgeService:
             "monitors": self._safe_list_monitors(),
             "monitor_events": self._safe_list_monitor_events(limit=30),
             "notifications": self._safe_list_notifications(limit=25),
+            "vision_mode": "cloud+local" if self.runtime_config.cloud_vision_consent else "local_only",
+            "voice_notifications_enabled": bool(self.runtime_config.voice_notifications_enabled),
+            "conversation_active": bool(assistant_state in ("listening", "transcribing", "thinking", "speaking")),
+            "conversation_context": self.conversation_tracker.snapshot() if self.conversation_tracker is not None else {},
         }
 
     def _safe_list_memories(
@@ -737,8 +753,9 @@ class HudBridgeService:
                 self.pipecat_runtime.interrupt()
             elif self.voice_session is not None:
                 self.voice_session.interrupt()
-            self._set_assistant_state("idle", "Interrupted")
-            self._add_activity("Operation interrupted by user", "warn")
+            # Keep unrelated background AsyncTaskRunner tasks running!
+            self._set_assistant_state("interrupted", "Interrupted — listening for new request")
+            self._add_activity("Response interrupted by user", "warn")
             return {"type": "ok", "interrupted": True}
 
         if mtype == "voice_stop_speaking":

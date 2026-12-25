@@ -447,6 +447,15 @@ def build_pipewire_transport(
                         proc.stdin.flush()
                         return True
                     except (BrokenPipeError, OSError, ValueError):
+                        # Sink disappeared or changed; drop dead pw-play so next frame re-opens on new default sink.
+                        with self._lock:
+                            if self._proc is proc:
+                                self._proc = None
+                        try:
+                            if proc.poll() is None:
+                                proc.terminate()
+                        except OSError:
+                            pass
                         return False
 
                 return await asyncio.to_thread(_write)

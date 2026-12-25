@@ -36,6 +36,7 @@ project-src|src/brain/__init__.py|Provider-independent AI core exports
 project-src|src/brain/models.py|Common message, tool call, response, and error models
 project-src|src/brain/provider.py|ModelProvider Protocol interface
 project-src|src/brain/context.py|Bounded ConversationContext preserving system prompt
+project-src|src/brain/conversation.py|Milestone H ConversationTracker (references, summaries, task refs, ambiguity checks)
 project-src|src/brain/mock_provider.py|Deterministic offline MockProvider
 project-src|src/brain/http_utils.py|Stdlib JSON HTTP client and secret redaction
 project-src|src/brain/openai_compat.py|OpenAI-compatible cloud HTTP adapter
@@ -68,6 +69,13 @@ project-src|src/monitors/adapters.py|Filesystem/Git, Web/GitHub Release (ETag/30
 project-src|src/monitors/notifications.py|NotificationRouter (CLI, HUD, Voice channels, quiet hours, cooldown, grouping)
 project-src|src/monitors/engine.py|MonitorEngine (timeouts, retries, backoff, overlap guard, read-only action gate)
 project-src|src/monitors/tools.py|Generic monitor_* and notification_* tools for AgentLoop
+project-src|src/vision/__init__.py|Milestone H local-first multimodal perception exports
+project-src|src/vision/models.py|VisionConsentPolicy, OcrResult, MultimodalObservation models
+project-src|src/vision/ocr.py|Offline local Tesseract OCR + PIL metadata (untrusted framing)
+project-src|src/vision/provider.py|Vision-model capability detector and consent-gated OpenAI-compatible VL adapter
+project-src|src/vision/perception.py|MultimodalPerceiver combining screenshot, OCR, AT-SPI, and consent-gated VL
+project-src|src/vision/tools.py|vision_ocr_image, vision_describe_image, vision_observe_screen tools
+project-src|src/voice/cue_player.py|Dedicated serialized PipeWire cue/TTS notification player
 project-src|src/audit/__init__.py|SQLite audit subsystem exports
 project-src|src/audit/models.py|AuditStatus and AuditEntry models
 project-src|src/audit/redactor.py|Secret detection, Luhn/OTP/env redaction, payload sanitizer
@@ -169,6 +177,7 @@ project-src|tests/test_web_research.py|Tests for Milestone D SSRF defenses, HTML
 project-src|tests/test_milestone_e.py|Tests for Milestone E filesystem, documents, system info, command policy, and AgentLoop E2E
 project-src|tests/test_milestone_f.py|Tests for Milestone F dynamic skills, memory provenance, specialists, scheduler, and HUD IPC
 project-src|tests/test_milestone_g.py|Tests for Milestone G monitors, adapters, events, notifications, security, and AgentLoop E2E
+project-src|tests/test_milestone_h.py|Tests for Milestone H ConversationTracker, vision/OCR consent, cue player, and barge-in
 
 # Pre-existing workspace directories (not created in Phase A, preserved)
 preexisting-dir|bin|Pre-existing workspace directory

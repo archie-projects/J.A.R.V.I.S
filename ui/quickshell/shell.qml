@@ -219,6 +219,55 @@ ShellRoot {
             focus: hudWin.visible
             Keys.onEscapePressed: root.hudVisible = false
 
+            // Compact notification toast banner (non-intrusive; dismissible on click)
+            Rectangle {
+                visible: !!client.lastNotification && !!client.lastNotification.title
+                anchors.top: parent.top
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.topMargin: 94
+                z: 20
+                radius: 12
+                implicitWidth: Math.min(540, toastRow.implicitWidth + 28)
+                height: 38
+                color: Theme.glassSurfaceStrong
+                border.color: (client.lastNotification && client.lastNotification.severity === "critical")
+                    ? Theme.danger
+                    : ((client.lastNotification && client.lastNotification.severity === "warning") ? Theme.warn : Theme.cyan)
+                RowLayout {
+                    id: toastRow
+                    anchors.centerIn: parent
+                    spacing: 10
+                    Text {
+                        text: client.lastNotification ? String(client.lastNotification.severity || "info").toUpperCase() : ""
+                        color: (client.lastNotification && client.lastNotification.severity === "critical")
+                            ? Theme.danger
+                            : ((client.lastNotification && client.lastNotification.severity === "warning") ? Theme.warn : Theme.cyan)
+                        font.family: Theme.fontMono
+                        font.pixelSize: 9
+                        font.bold: true
+                    }
+                    Text {
+                        text: client.lastNotification ? String(client.lastNotification.title || "") : ""
+                        color: Theme.textPrimary
+                        font.family: Theme.fontSans
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: 380
+                    }
+                    Text {
+                        text: "×"
+                        color: Theme.textMuted
+                        font.family: Theme.fontMono
+                        font.pixelSize: 13
+                    }
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: client.lastNotification = null
+                }
+            }
+
             ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 28
@@ -318,6 +367,38 @@ ShellRoot {
                                 font.family: Theme.fontMono
                                 font.pixelSize: 10
                                 font.bold: client.micEnabled
+                            }
+                        }
+                        Rectangle {
+                            radius: 10
+                            height: 24
+                            implicitWidth: visPillTxt.implicitWidth + 14
+                            color: client.visionMode === "cloud+local" ? "#26FFD75A" : "#163B82FF"
+                            border.color: client.visionMode === "cloud+local" ? Theme.warn : Theme.borderSubtle
+                            Text {
+                                id: visPillTxt
+                                anchors.centerIn: parent
+                                text: client.visionMode === "cloud+local" ? "VISION: CLOUD" : "VISION: LOCAL"
+                                color: client.visionMode === "cloud+local" ? Theme.warn : Theme.iceBlue
+                                font.family: Theme.fontMono
+                                font.pixelSize: 9
+                            }
+                        }
+                        Rectangle {
+                            visible: client.conversationActive
+                            radius: 10
+                            height: 24
+                            implicitWidth: actConvoTxt.implicitWidth + 14
+                            color: "#2626E6FF"
+                            border.color: Theme.cyan
+                            Text {
+                                id: actConvoTxt
+                                anchors.centerIn: parent
+                                text: Theme.stateLabel(client.assistantState)
+                                color: Theme.cyan
+                                font.family: Theme.fontMono
+                                font.pixelSize: 9
+                                font.bold: true
                             }
                         }
 

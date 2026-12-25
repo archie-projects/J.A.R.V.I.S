@@ -118,6 +118,8 @@ class RuntimeConfig:
     monitors_enabled: bool = True
     monitors_db_path: Path = DEFAULT_MONITORS_DB_PATH
     monitor_poll_seconds: float = 5.0
+    cloud_vision_consent: bool = False
+    voice_notifications_enabled: bool = True
 
     @classmethod
     def from_env(
@@ -213,6 +215,8 @@ class RuntimeConfig:
             monitors_enabled=_parse_bool(merged.get("JARVIS_MONITORS_ENABLED"), default=True),
             monitors_db_path=Path(monitors_db_raw) if monitors_db_raw else DEFAULT_MONITORS_DB_PATH,
             monitor_poll_seconds=_parse_float(merged.get("JARVIS_MONITOR_POLL_SECONDS"), 5.0, minimum=0.5),
+            cloud_vision_consent=_parse_bool(merged.get("JARVIS_CLOUD_VISION_CONSENT"), default=False),
+            voice_notifications_enabled=_parse_bool(merged.get("JARVIS_VOICE_NOTIFICATIONS_ENABLED"), default=True),
         )
 
     def safe_dict(self) -> dict[str, Any]:
@@ -256,6 +260,8 @@ class RuntimeConfig:
             "monitors_enabled": self.monitors_enabled,
             "monitors_db_path": str(self.monitors_db_path),
             "monitor_poll_seconds": self.monitor_poll_seconds,
+            "cloud_vision_consent": self.cloud_vision_consent,
+            "voice_notifications_enabled": self.voice_notifications_enabled,
         }
 
 

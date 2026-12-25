@@ -13,6 +13,7 @@ from .audio_io import (
     read_exact_bytes,
     resolve_pipewire_input_target,
 )
+from .cue_player import VoiceCuePlayer, generate_chime_pcm
 from .devices import (
     is_virtual_source,
     list_audio_devices,
@@ -95,6 +96,7 @@ __all__ = [
     "TtsEngine",
     "VadEngine",
     "VoiceConfig",
+    "VoiceCuePlayer",
     "VoiceDependencyError",
     "VoiceError",
     "VoiceModelError",
@@ -107,6 +109,7 @@ __all__ = [
     "WakeWordEngine",
     "WakeWordListener",
     "WhisperCppAdapter",
+    "generate_chime_pcm",
     "is_virtual_source",
     "list_audio_devices",
     "make_parent_death_preexec",

@@ -42,6 +42,9 @@ Item {
     property var monitorEvents: []
     property var notifications: []
     property var lastNotification: null
+    property string visionMode: "local_only"
+    property bool conversationActive: false
+    property bool voiceNotificationsEnabled: true
 
     property int reconnectDelayMs: 1000
     property int _reqSeq: 0
@@ -160,6 +163,9 @@ Item {
             root.monitors = msg.monitors || [];
             root.monitorEvents = msg.monitor_events || [];
             root.notifications = msg.notifications || [];
+            root.visionMode = msg.vision_mode || "local_only";
+            root.conversationActive = !!msg.conversation_active;
+            root.voiceNotificationsEnabled = msg.voice_notifications_enabled !== false;
             if (msg.voice) {
                 root.voiceState = msg.voice.voice_state || "idle";
                 root.voiceDetail = msg.voice.detail || "";
@@ -174,6 +180,12 @@ Item {
         case "state":
             root.assistantState = msg.assistant_state || "idle";
             root.stateDetail = msg.detail || "";
+            root.conversationActive = (
+                root.assistantState === "listening" ||
+                root.assistantState === "transcribing" ||
+                root.assistantState === "thinking" ||
+                root.assistantState === "speaking"
+            );
             break;
         case "voice_state":
             root.voiceState = msg.voice_state || "idle";
